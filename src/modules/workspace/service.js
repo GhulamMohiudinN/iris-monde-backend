@@ -8,6 +8,7 @@ const { IrisReportingRequirement } = require('../irisReporting/model');
 const { ReportTemplate } = require('../reportTemplate/model');
 const { Contract } = require('../contract/model');
 const { Step } = require('../step/model');
+const { Notification } = require('../notification/model');
 const { isCloudinaryReady, describeAsset, destroyAsset } = require('../../utils/cloudinaryAsset');
 
 // Shared plan cap shown in the UI (e.g. sidebar "x GB of 10 GB used").
@@ -298,7 +299,7 @@ const deleteWorkspaceAndData = async (workspaceId) => {
     }
 
     const scoped = { workspaceId };
-    const [obligationsDeleted, contracts, processes, steps, templates, reportTpls, logs, users] =
+    const [obligationsDeleted, contracts, processes, steps, templates, reportTpls, logs, notifications, users] =
         await Promise.all([
             IrisReportingRequirement.deleteMany(scoped),
             Contract.deleteMany(scoped),
@@ -307,6 +308,8 @@ const deleteWorkspaceAndData = async (workspaceId) => {
             Template.deleteMany(scoped),
             ReportTemplate.deleteMany(scoped),
             ActivityLog.deleteMany(scoped),
+            // Notifications quote obligation and contract titles; they must go too.
+            Notification.deleteMany(scoped),
             // Every member including the administrator. Leaving them behind
             // would strand accounts that can no longer reach any workspace and,
             // with self-registration closed, could never create another.
@@ -325,6 +328,7 @@ const deleteWorkspaceAndData = async (workspaceId) => {
             templates: templates.deletedCount,
             reportTemplates: reportTpls.deletedCount,
             activityLogs: logs.deletedCount,
+            notifications: notifications.deletedCount,
             users: users.deletedCount,
             files: filesDeleted,
             filesFailed,

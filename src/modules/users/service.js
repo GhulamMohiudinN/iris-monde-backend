@@ -357,7 +357,31 @@ const deleteUserById = async (userId, actor) => {
     }
 
     await User.deleteOne({ _id: user._id });
-    return { id: userId };
+
+    // Offboarding: once someone is removed, nothing should keep reaching them.
+    // Required here, not at the top, to avoid a load-order cycle with models.
+    const { IrisReportingRequirement } = require('../irisReporting/model');
+    const { Step } = require('../step/model');
+    const { Process } = require('../process/model');
+    const { Notification } = require('../notification/model');
+    const scoped = { workspaceId: actor.workspaceId };
+
+    const [obligations] = await Promise.all([
+        // The daily job emails ownerEmail, so a departed owner would keep
+        // receiving reminders (with obligation titles) at their own address.
+        // The owner name is kept so admins can see whose work to reassign.
+        user.email
+            ? IrisReportingRequirement.updateMany(
+                { ...scoped, ownerEmail: String(user.email).toLowerCase() },
+                { $set: { ownerEmail: '' } }
+            )
+            : { modifiedCount: 0 },
+        Step.updateMany({ ...scoped, assignee: user._id }, { $set: { assignee: null } }),
+        Process.updateMany({ ...scoped, assignees: user._id }, { $pull: { assignees: user._id } }),
+        Notification.deleteMany({ userId: user._id }),
+    ]);
+
+    return { id: userId, obligationsUnassigned: obligations.modifiedCount || 0 };
 };
 
 const inviteTeamMember = async ({ adminUser, payload }) => {

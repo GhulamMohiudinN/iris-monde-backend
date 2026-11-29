@@ -25,6 +25,7 @@ const { Step } = require("../src/modules/step/model");
 const { Template } = require("../src/modules/template/model");
 const { ReportTemplate } = require("../src/modules/reportTemplate/model");
 const { ActivityLog } = require("../src/modules/activityLog/model");
+const { Notification } = require("../src/modules/notification/model");
 
 const workspaceService = require("../src/modules/workspace/service");
 
@@ -51,6 +52,10 @@ const populate = async (workspaceId, label) => {
     workspaceId, userId: new mongoose.Types.ObjectId(),
     action: "invite_member", entityType: "process", message: `${label} did a thing`,
   });
+  await Notification.create({
+    workspaceId, userId: new mongoose.Types.ObjectId(),
+    type: "step_assigned", title: `${label} notification`,
+  });
   await User.create({
     workspaceId, name: `${label} member`, email: `member@${label}.test`,
     username: `${label}-member`, password: "Password123", userType: "member",
@@ -58,7 +63,7 @@ const populate = async (workspaceId, label) => {
 };
 
 const countsFor = async (workspaceId) => {
-  const [obligations, contracts, processes, steps, templates, reports, logs, users] = await Promise.all([
+  const [obligations, contracts, processes, steps, templates, reports, logs, notifications, users] = await Promise.all([
     IrisReportingRequirement.countDocuments({ workspaceId }),
     Contract.countDocuments({ workspaceId }),
     Process.countDocuments({ workspaceId }),
@@ -66,9 +71,10 @@ const countsFor = async (workspaceId) => {
     Template.countDocuments({ workspaceId }),
     ReportTemplate.countDocuments({ workspaceId }),
     ActivityLog.countDocuments({ workspaceId }),
+    Notification.countDocuments({ workspaceId }),
     User.countDocuments({ workspaceId }),
   ]);
-  return { obligations, contracts, processes, steps, templates, reports, logs, users };
+  return { obligations, contracts, processes, steps, templates, reports, logs, notifications, users };
 };
 
 test.before(async () => {
@@ -139,7 +145,7 @@ test("the other tenant is completely untouched", async () => {
   const after = await countsFor(survivor._id);
   assert.deepEqual(after, {
     obligations: 1, contracts: 1, processes: 1, steps: 1,
-    templates: 1, reports: 1, logs: 1, users: 2,
+    templates: 1, reports: 1, logs: 1, notifications: 1, users: 2,
   }, "deleting one workspace must not touch another");
 
   assert.equal(await Workspace.countDocuments({ _id: survivor._id }), 1);
@@ -160,6 +166,7 @@ test("the result reports what was actually removed", async () => {
   assert.equal(result.removed.contracts, 1);
   assert.equal(result.removed.users, 1);
   assert.equal(result.removed.activityLogs, 1);
+  assert.equal(result.removed.notifications, 1);
 });
 
 test("deleting a workspace that does not exist is a no-op, not a crash", async () => {
