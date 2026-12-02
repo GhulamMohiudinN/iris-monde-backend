@@ -9,7 +9,9 @@
  *   - an attached PDF keeps every original page, each stamped along the
  *     bottom edge with who signed and when, followed by a signature page;
  *   - typed contract terms are set out as pages, followed by the signature page;
- *   - an attached Word file (or an unreadable PDF) cannot be signed in place, so its signature page names
+ *   - an attached Word (.docx) file comes back whole, as Word, with the
+ *     signature page added after its last page (see signedDocx.js);
+ *   - an old .doc file (or an unreadable file) cannot be signed in place, so its signature page names
  *     it by file name and fingerprint, to be kept with it.
  *
  * The signature page carries the drawn signature, the typed name, the time
@@ -18,6 +20,7 @@
 
 const { PDFDocument, StandardFonts, rgb } = require("pdf-lib");
 const { describeAsset, signedDownloadUrl } = require("../../utils/cloudinaryAsset");
+const { signDocx, isDocx } = require("./signedDocx");
 
 const A4 = [595.28, 841.89];
 const MARGIN = 56;
@@ -196,8 +199,38 @@ const addSignaturePage = async (pdf, fonts, contract, { signatureBytes, kind }) 
  * Builds the signed copy. Returns { bytes, fileName }.
  * `contract` is the stored record (lean or document) and must be signed.
  */
+const fileBase = (title) =>
+  String(title || "Contract")
+    .replace(/[^a-zA-Z0-9 _-]+/g, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .slice(0, 80) || "Contract";
+
 const buildSignedCopy = async (contract) => {
   const doc = contract.document?.url ? contract.document : null;
+
+  // A signed copy without the signature is exactly the complaint this fixes,
+  // so failing to read it is an error, never a copy with an empty box.
+  if (!contract.signature) throw new Error("the contract has no stored signature");
+  const signatureBytes = await readStoredFile(contract.signature);
+
+  // A Word document comes back whole, as Word, with the signature page added.
+  if (doc && isDocx(doc)) {
+    try {
+      const bytes = await signDocx(
+        await readStoredFile(doc.url, doc.publicId), contract, signatureBytes, formatWhen(contract.signedAt)
+      );
+      return {
+        bytes,
+        fileName: `${fileBase(contract.title)} - signed.docx`,
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      };
+    } catch (err) {
+      // Damaged or not really .docx: fall back to a standalone signature page.
+      console.warn("[Contract] could not sign the attached Word document in place:", err.message);
+    }
+  }
+
   let original = null;
   if (doc && isPdf(doc)) {
     const bytes = await readStoredFile(doc.url, doc.publicId);
@@ -218,11 +251,6 @@ const buildSignedCopy = async (contract) => {
     bold: await pdf.embedFont(StandardFonts.HelveticaBold),
   };
 
-  // A signed copy without the signature is exactly the complaint this fixes,
-  // so failing to read it is an error, never a copy with an empty box.
-  if (!contract.signature) throw new Error("the contract has no stored signature");
-  const signatureBytes = await readStoredFile(contract.signature);
-
   if (original) {
     const stamp = `Electronically signed by ${contract.signerName} on ${formatWhen(contract.signedAt)} · ` +
       `Iris Monde ref ${contract._id} · signature on the final page`;
@@ -239,17 +267,15 @@ const buildSignedCopy = async (contract) => {
   pdf.setProducer("Iris Monde Workspace");
   pdf.setModificationDate(new Date());
 
-  const base = String(contract.title || "Contract")
-    .replace(/[^a-zA-Z0-9 _-]+/g, "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .slice(0, 80) || "Contract";
-
-  return { bytes: Buffer.from(await pdf.save()), fileName: `${base} - signed.pdf` };
+  return {
+    bytes: Buffer.from(await pdf.save()),
+    fileName: `${fileBase(contract.title)} - signed.pdf`,
+    mimeType: "application/pdf",
+  };
 };
 
 // Raised whenever the layout or content of the signed copy changes, so copies
 // built by an earlier version are rebuilt on their next download.
-const SIGNED_COPY_VERSION = 2;
+const SIGNED_COPY_VERSION = 3; // 3: Word documents signed in place
 
 module.exports = { buildSignedCopy, readStoredFile, SIGNED_COPY_VERSION };

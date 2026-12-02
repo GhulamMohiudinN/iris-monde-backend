@@ -229,7 +229,7 @@ const signedCopyLinks = async (contract) => {
   }
 
   const sha256 = crypto.createHash("sha256").update(built.bytes).digest("hex");
-  const dataUri = `data:application/pdf;base64,${built.bytes.toString("base64")}`;
+  const dataUri = `data:${built.mimeType};base64,${built.bytes.toString("base64")}`;
   let file = { fileName: built.fileName, url: dataUri, publicId: "", sha256, builtAt: new Date(), version: SIGNED_COPY_VERSION };
 
   if (isCloudinaryReady()) {

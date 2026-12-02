@@ -132,7 +132,54 @@ test("typed terms become pages, followed by the signature page", async () => {
   assert.ok(pdf.getPageCount() >= 3, "long terms run over several pages, then the signature page");
 });
 
-test("a Word document gets a signature page that names it", async () => {
+// A minimal but real .docx, as Word saves one: body text then section settings.
+const realDocx = () => {
+  const PizZip = require("pizzip");
+  const zip = new PizZip();
+  zip.file("[Content_Types].xml",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file("_rels/.rels",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file("word/_rels/document.xml.rels",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>');
+  zip.file("word/document.xml",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<w:body><w:p><w:r><w:t>Service agreement between the parties</w:t></w:r></w:p>' +
+    '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>');
+  const buffer = zip.generate({ type: "nodebuffer" });
+  return {
+    originalname: "Soda Malick service.docx",
+    mimetype: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    size: buffer.length,
+    buffer,
+  };
+};
+
+test("a Word document comes back whole, as Word, with the signature page added at the end", async () => {
+  const PizZip = require("pizzip");
+  const created = await send(realDocx());
+  await signAs(created, "Gug Guy & Co <test>");
+
+  const links = await contractService.getSignedCopyLinks({ workspaceId: WORKSPACE, contractId: created._id });
+  assert.match(links.fileName, /signed\.docx$/);
+  const zip = new PizZip(Buffer.from(links.dataUrl.split(",")[1], "base64"));
+  const xml = zip.file("word/document.xml").asText();
+
+  assert.match(xml, /Service agreement between the parties/, "the original text is all still there");
+  assert.ok(xml.indexOf("Service agreement") < xml.indexOf("Signature Page"), "the signature page comes after it");
+  assert.match(xml, /w:br w:type="page"/);
+  assert.match(xml, /Gug Guy &amp; Co &lt;test&gt;/, "names are escaped, not able to break the file");
+  assert.match(xml, /<\/w:sectPr><\/w:body>/, "the section settings stay last");
+  assert.match(xml, /r:embed="rIdIrisSig1"/);
+  assert.ok(zip.file("word/media/iris_signature1.png"), "the drawn signature is inside the file");
+  assert.match(zip.file("word/_rels/document.xml.rels").asText(), /Id="rIdIrisSig1"[^>]*Target="media\/iris_signature1\.png"/);
+  assert.match(zip.file("[Content_Types].xml").asText(), /Extension="png"/);
+});
+
+test("a file named .docx that is not really Word falls back to a signature page", async () => {
   const created = await send(word());
   await signAs(created);
 
