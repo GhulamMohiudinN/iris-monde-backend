@@ -82,7 +82,15 @@ async function main() {
 
   console.log(`\n✅ ${result.company.companyName} created.`);
   console.log(`   Workspace code: ${result.company.userName}`);
-  console.log(`   Invitation sent to ${result.administrator.email}`);
+  if (result.invitationSent === false) {
+    // The company exists either way; only the email failed. Say so plainly
+    // rather than claiming it was sent.
+    console.log(`   ⚠ The invitation email to ${result.administrator.email} FAILED to send.`);
+    console.log(`     Use Resend on Client companies once email is working.`);
+    process.exitCode = 2;
+  } else {
+    console.log(`   Invitation sent to ${result.administrator.email}`);
+  }
   console.log(`   Expires: ${new Date(result.administrator.invitationExpiresAt).toLocaleString()}`);
   console.log(`\n   They set their own password by following that link. Until they do,`);
   console.log(`   the account cannot be signed into.`);
