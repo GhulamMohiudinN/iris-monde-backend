@@ -46,6 +46,16 @@ const contractSchema = new mongoose.Schema(
     signerName: { type: String, default: "" }, // typed full name, alongside the drawn signature
     signedAt:   { type: Date, default: null },
     signerIp:   { type: String, default: "" },
+
+    // The paperwork with the signature on it, built the first time it is asked
+    // for and kept, so every later download is the same file.
+    signedCopy: {
+      fileName: { type: String, default: "" },
+      url:      { type: String, default: "" },
+      publicId: { type: String, default: "" },
+      sha256:   { type: String, default: "" },
+      builtAt:  { type: Date, default: null },
+    },
   },
   { timestamps: true }
 );

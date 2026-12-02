@@ -28,6 +28,19 @@ const getPublicDocument = catchAsync(async (req, res) => {
   res.status(httpStatus.OK).json({ success: true, links });
 });
 
+const getSignedCopy = catchAsync(async (req, res) => {
+  const links = await svc.getSignedCopyLinks({
+    workspaceId: workspaceId(req),
+    contractId: req.params.contractId,
+  });
+  res.status(httpStatus.OK).json({ success: true, links });
+});
+
+const getPublicSignedCopy = catchAsync(async (req, res) => {
+  const links = await svc.getPublicSignedCopyLinks({ token: req.params.token });
+  res.status(httpStatus.OK).json({ success: true, links });
+});
+
 const listContracts = catchAsync(async (req, res) => {
   const contracts = await svc.listContracts({ workspaceId: workspaceId(req) });
   res.status(httpStatus.OK).json({ success: true, contracts });
@@ -69,4 +82,6 @@ module.exports = {
   signContract,
   getContractDocument,
   getPublicDocument,
+  getSignedCopy,
+  getPublicSignedCopy,
 };

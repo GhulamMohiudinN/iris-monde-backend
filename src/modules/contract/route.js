@@ -24,11 +24,13 @@ router
   .get("/",                   ...guard, ctrl.listContracts)
   .get("/:contractId",        ...guard, ctrl.getContract)
   .get("/:contractId/document", ...guard, ctrl.getContractDocument)
+  .get("/:contractId/signed-copy", ...guard, ctrl.getSignedCopy)
   .delete("/:contractId",     ...guard, ctrl.deleteContract)
 
   // Public — the signer never logs in, the link token is the authorization
   .get("/public/:token",         ctrl.getPublicContract)
   .get("/public/:token/document", ctrl.getPublicDocument)
+  .get("/public/:token/signed-copy", ctrl.getPublicSignedCopy)
   .post("/public/:token/sign",   ctrl.signContract);
 
 module.exports = router;

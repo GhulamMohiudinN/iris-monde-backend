@@ -7,6 +7,7 @@ const notificationService = require("../notification/service");
 const { logActivity } = require("../activityLog/service");
 const { ACTIVITY_ACTIONS } = require("../activityLog/model");
 const { sendContractSignRequest, sendContractSignedNotification } = require("../../services/email.service");
+const { buildSignedCopy } = require("./signedCopy");
 
 // ─── Cloudinary setup (same pattern as IRIS evidence / report templates) ──────
 const cloudinary = require("cloudinary").v2;
@@ -146,13 +147,13 @@ const createContract = async ({ workspaceId, payload, actor, file }) => {
 // ─── List / Get (workspace-scoped, authenticated) ────────────────────────────
 const listContracts = async ({ workspaceId }) => {
   const contracts = await Contract.find({ workspaceId }).sort({ createdAt: -1 }).lean();
-  return contracts.map((c) => ({ ...c, document: documentSummary(c) }));
+  return contracts.map((c) => ({ ...c, document: documentSummary(c), signedCopy: undefined }));
 };
 
 const getContract = async ({ workspaceId, contractId }) => {
   const contract = await Contract.findOne({ _id: contractId, workspaceId }).lean();
   if (!contract) throw new ApiError(httpStatus.NOT_FOUND, "Contract not found");
-  return { ...contract, document: documentSummary(contract), documentLinks: documentLinks(contract) };
+  return { ...contract, document: documentSummary(contract), documentLinks: documentLinks(contract), signedCopy: undefined };
 };
 
 const getContractDocumentLinks = async ({ workspaceId, contractId }) => {
@@ -191,6 +192,80 @@ const deleteContract = async ({ workspaceId, contractId, actor }) => {
   });
 
   return { id: contractId };
+};
+
+// ─── Signed copy — the paperwork with the signature on it ────────────────────
+const storedFileLinks = (file) => {
+  if (!file?.url) return null;
+  if (file.url.startsWith("data:")) return { fileName: file.fileName, dataUrl: file.url };
+  const asset = describeAsset(file.url, file.publicId);
+  if (!asset) return null;
+  return {
+    fileName:    file.fileName,
+    viewUrl:     signedDownloadUrl(asset, { attachment: false }),
+    downloadUrl: signedDownloadUrl(asset, { attachment: true }),
+  };
+};
+
+/**
+ * Links to the signed copy, building and storing it the first time. Handed
+ * out as short-lived links rather than sent in the response: a 10 MB contract
+ * plus its signature page is over the hosting platform's response size limit.
+ */
+const signedCopyLinks = async (contract) => {
+  if (contract.status !== "signed") {
+    throw new ApiError(httpStatus.BAD_REQUEST, "This contract has not been signed yet.");
+  }
+  const existing = storedFileLinks(contract.signedCopy);
+  if (existing) return existing;
+
+  let built;
+  try {
+    built = await buildSignedCopy(contract);
+  } catch (err) {
+    console.error("[Contract] could not build the signed copy:", err.message);
+    throw new ApiError(httpStatus.BAD_GATEWAY, "The signed copy could not be prepared. Please try again in a minute.");
+  }
+
+  const sha256 = crypto.createHash("sha256").update(built.bytes).digest("hex");
+  const dataUri = `data:application/pdf;base64,${built.bytes.toString("base64")}`;
+  let file = { fileName: built.fileName, url: dataUri, publicId: "", sha256, builtAt: new Date() };
+
+  if (isCloudinaryReady()) {
+    const result = await cloudinary.uploader.upload(
+      dataUri,
+      uploadOptions(built.fileName, process.env.CLOUDINARY_CONTRACT_FOLDER || "contracts")
+    );
+    file = { ...file, url: result.secure_url || result.url, publicId: result.public_id };
+  } else {
+    console.warn("[Contract] Cloudinary not configured — storing signed copy as base64 (dev fallback)");
+  }
+
+  // Only the first build is kept; a request that raced this one uses it.
+  const saved = await Contract.findOneAndUpdate(
+    { _id: contract._id, $or: [{ "signedCopy.url": { $in: ["", null] } }, { signedCopy: { $exists: false } }] },
+    { $set: { signedCopy: file } },
+    { new: true }
+  ).lean();
+  if (!saved) {
+    if (file.publicId) await destroyAsset(file.url, file.publicId).catch(() => {});
+    const winner = await Contract.findById(contract._id).lean();
+    return storedFileLinks(winner.signedCopy);
+  }
+  return storedFileLinks(saved.signedCopy);
+};
+
+const getSignedCopyLinks = async ({ workspaceId, contractId }) => {
+  const contract = await Contract.findOne({ _id: contractId, workspaceId }).lean();
+  if (!contract) throw new ApiError(httpStatus.NOT_FOUND, "Contract not found");
+  return signedCopyLinks(contract);
+};
+
+// The signer keeps a copy of what they signed.
+const getPublicSignedCopyLinks = async ({ token }) => {
+  const contract = await Contract.findOne({ signToken: token }).lean();
+  if (!contract) throw new ApiError(httpStatus.NOT_FOUND, "This link is invalid or has expired.");
+  return signedCopyLinks(contract);
 };
 
 // ─── Public — no auth, the token itself is the authorization ────────────────
@@ -290,5 +365,7 @@ module.exports = {
   deleteContract,
   getPublicContract,
   getPublicDocumentLinks,
+  getSignedCopyLinks,
+  getPublicSignedCopyLinks,
   signContract,
 };

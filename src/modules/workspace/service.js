@@ -271,10 +271,11 @@ const deleteWorkspaceAndData = async (workspaceId) => {
     for (const tpl of reportTemplates) {
         if (tpl.url) assets.push({ url: tpl.url, publicId: tpl.publicId });
     }
-    const contractFiles = await Contract.find({ workspaceId }).select('document signature').lean();
+    const contractFiles = await Contract.find({ workspaceId }).select('document signature signedCopy').lean();
     for (const c of contractFiles) {
         if (c.document?.url) assets.push({ url: c.document.url, publicId: c.document.publicId });
         if (c.signature) assets.push({ url: c.signature, publicId: '' });
+        if (c.signedCopy?.url) assets.push({ url: c.signedCopy.url, publicId: c.signedCopy.publicId });
     }
 
     let filesDeleted = 0;
