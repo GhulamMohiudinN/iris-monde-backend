@@ -40,7 +40,6 @@ const signUp = catchAsync(async (req, res) => {
 });
 
 const signIn = catchAsync(async (req, res) => {
-  console.log("SignIn request body:", req.body);
   const validationResult = userValidation.validateSignInInputs(req.body);
   if (validationResult?.error) {
     console.log("Validation error:", validationResult.msg);

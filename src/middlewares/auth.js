@@ -13,6 +13,16 @@ async function verifyJwtToken(payload) {
   }
 }
 
+/**
+ * True for an account that still points at a workspace which no longer
+ * exists — left behind when a workspace is removed by any route other than
+ * deleteWorkspaceAndData (which deletes its users too). Such an account must
+ * not keep working: to the person who deleted the workspace it is gone.
+ * Platform operators belong to no workspace and are never orphaned.
+ */
+const isOrphaned = (user, workspace) =>
+  !!user?.workspaceId && user.userType !== 'owner' && !workspace;
+
 const auth = () => async (req, res, next) => {
   try {
     const bearer = req?.headers?.authorization;
@@ -30,14 +40,22 @@ const auth = () => async (req, res, next) => {
       return next(new ApiError(httpStatus.BAD_REQUEST, 'Token not verified'));
     }
 
+    // 401, not 400: the app signs people out only on 401. Answering a deleted
+    // account with 400 left any browser or installed app that was already
+    // signed in looking signed in, as if the deletion had not happened.
     const user = await User.findById(decodedUser.userId).select('-password');
     if (!user) {
-      return next(new ApiError(httpStatus.BAD_REQUEST, 'User not found'));
+      return next(new ApiError(httpStatus.UNAUTHORIZED, 'This account no longer exists'));
     }
 
     let workspace = null;
     if (user.workspaceId && mongoose.Types.ObjectId.isValid(user.workspaceId)) {
       workspace = await Workspace.findById(user.workspaceId);
+    }
+
+    // An account whose workspace has been deleted is a leftover, not a user.
+    if (isOrphaned(user, workspace)) {
+      return next(new ApiError(httpStatus.UNAUTHORIZED, 'This workspace has been deleted'));
     }
 
     req.user = user;
@@ -208,5 +226,6 @@ module.exports.isSuperAdmin = isSuperAdmin;
 module.exports.effectiveRole = effectiveRole;
 module.exports.requireRole = requireRole;
 module.exports.isWorkspaceAdmin = isWorkspaceAdmin;
+module.exports.isOrphaned = isOrphaned;
 module.exports.isWorkspaceOwner = isWorkspaceOwner;
 module.exports.isPlatformOwner = isPlatformOwner;

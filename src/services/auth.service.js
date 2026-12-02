@@ -5,7 +5,7 @@ const ApiError = require('../utils/ApiError');
 const { tokenTypes } = require('../config/tokens');
 const jwt = require('jsonwebtoken');
 const config = require('../config/config');
-const { User } = require('../models');
+const { User, Workspace } = require('../models');
 const bcrypt = require('bcryptjs');
 
 
@@ -59,6 +59,16 @@ const loginUserWithEmailAndPassword = async (email, password) => {
     }
 
     throw new ApiError(httpStatus.BAD_REQUEST, CREDENTIALS_REJECTED);
+  }
+
+  // The password was right, so saying why is no leak. A workspace removed by
+  // any route that did not take its users with it leaves accounts behind;
+  // they must not sign in to a workspace that no longer exists.
+  if (user.workspaceId && user.userType !== 'owner' && !(await Workspace.exists({ _id: user.workspaceId }))) {
+    throw new ApiError(
+      httpStatus.FORBIDDEN,
+      'The workspace this account belonged to has been deleted. Please contact your administrator.'
+    );
   }
 
   await User.findByIdAndUpdate(user._id, {

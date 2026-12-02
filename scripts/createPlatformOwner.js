@@ -21,7 +21,7 @@
 require("dotenv").config({ path: require("path").resolve(__dirname, "../.env") });
 
 const mongoose = require("mongoose");
-const { User } = require("../src/models");
+const { User, Workspace } = require("../src/models");
 const { generateUniqueUsername } = require("../src/modules/users/service");
 const emailService = require("../src/services/email.service");
 const crypto = require("crypto");
@@ -65,7 +65,15 @@ async function main() {
     // not a superset of the admin role, so they would immediately lose access
     // to every workspace-scoped route, and the workspace would be left
     // pointing at an administrator who can no longer administer it.
-    if (existing.workspaceId && !force) {
+    // A workspaceId whose workspace no longer exists is a leftover from a
+    // deletion, not a workspace to protect. Refusing on it made an account
+    // impossible to promote after its workspace had been removed.
+    const liveWorkspace = existing.workspaceId ? await Workspace.findById(existing.workspaceId) : null;
+    if (existing.workspaceId && !liveWorkspace) {
+      console.log(`[INFO] ${email} points at a workspace that no longer exists. Treating it as having none.`);
+    }
+
+    if (liveWorkspace && !force) {
       console.error(
         `\n[ERROR] ${email} currently administers a workspace.\n` +
         `        Promoting them would leave that workspace without a working administrator,\n` +
