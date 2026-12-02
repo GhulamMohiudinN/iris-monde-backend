@@ -172,7 +172,8 @@ const addSignaturePage = async (pdf, fonts, contract, { signatureBytes, kind }) 
     } catch {
       try { image = await pdf.embedJpg(signatureBytes); } catch { image = null; }
     }
-    if (image) {
+    if (!image) throw new Error("the stored signature is not a PNG or JPEG image");
+    {
       const scale = Math.min((box.w - 16) / image.width, (box.h - 16) / image.height, 1);
       const w = image.width * scale;
       const h = image.height * scale;
@@ -217,12 +218,10 @@ const buildSignedCopy = async (contract) => {
     bold: await pdf.embedFont(StandardFonts.HelveticaBold),
   };
 
-  let signatureBytes = null;
-  try {
-    signatureBytes = await readStoredFile(contract.signature);
-  } catch (err) {
-    console.warn("[Contract] could not read the stored signature:", err.message);
-  }
+  // A signed copy without the signature is exactly the complaint this fixes,
+  // so failing to read it is an error, never a copy with an empty box.
+  if (!contract.signature) throw new Error("the contract has no stored signature");
+  const signatureBytes = await readStoredFile(contract.signature);
 
   if (original) {
     const stamp = `Electronically signed by ${contract.signerName} on ${formatWhen(contract.signedAt)} · ` +
@@ -249,4 +248,8 @@ const buildSignedCopy = async (contract) => {
   return { bytes: Buffer.from(await pdf.save()), fileName: `${base} - signed.pdf` };
 };
 
-module.exports = { buildSignedCopy, readStoredFile };
+// Raised whenever the layout or content of the signed copy changes, so copies
+// built by an earlier version are rebuilt on their next download.
+const SIGNED_COPY_VERSION = 2;
+
+module.exports = { buildSignedCopy, readStoredFile, SIGNED_COPY_VERSION };

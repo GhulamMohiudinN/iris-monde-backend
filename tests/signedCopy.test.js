@@ -229,3 +229,30 @@ test("with storage configured, files are read through signed links and the copy 
     cloudinary.config({ cloud_name: "", api_key: "", api_secret: "" });
   }
 });
+
+test("a signature that cannot be read is an error, never a copy with an empty signature box", async () => {
+  const created = await send(await realPdf(1));
+  await signAs(created);
+  await Contract.updateOne({ _id: created._id }, { $set: { signature: "data:image/png;base64,bm90IGFuIGltYWdl" } });
+
+  await assert.rejects(
+    contractService.getSignedCopyLinks({ workspaceId: WORKSPACE, contractId: created._id }),
+    /could not be prepared/
+  );
+  const stored = await Contract.findById(created._id).lean();
+  assert.equal(stored.signedCopy?.url || "", "", "nothing is kept, so a later try can succeed");
+});
+
+test("a copy built by an earlier version is rebuilt on its next download", async () => {
+  const created = await send(await realPdf(1));
+  await signAs(created);
+  const stale = { fileName: "old.pdf", url: "data:application/pdf;base64,b2xk", publicId: "", sha256: "old", builtAt: new Date(0), version: 1 };
+  await Contract.updateOne({ _id: created._id }, { $set: { signedCopy: stale } });
+
+  const links = await contractService.getSignedCopyLinks({ workspaceId: WORKSPACE, contractId: created._id });
+  assert.notEqual(links.dataUrl, stale.url);
+  const { pdf } = await openCopy(links);
+  assert.equal(pdf.getPageCount(), 2);
+  const stored = await Contract.findById(created._id).lean();
+  assert.equal(stored.signedCopy.version, require("../src/modules/contract/signedCopy").SIGNED_COPY_VERSION);
+});

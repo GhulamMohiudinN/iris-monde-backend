@@ -7,7 +7,7 @@ const notificationService = require("../notification/service");
 const { logActivity } = require("../activityLog/service");
 const { ACTIVITY_ACTIONS } = require("../activityLog/model");
 const { sendContractSignRequest, sendContractSignedNotification } = require("../../services/email.service");
-const { buildSignedCopy } = require("./signedCopy");
+const { buildSignedCopy, SIGNED_COPY_VERSION } = require("./signedCopy");
 
 // ─── Cloudinary setup (same pattern as IRIS evidence / report templates) ──────
 const cloudinary = require("cloudinary").v2;
@@ -216,8 +216,9 @@ const signedCopyLinks = async (contract) => {
   if (contract.status !== "signed") {
     throw new ApiError(httpStatus.BAD_REQUEST, "This contract has not been signed yet.");
   }
-  const existing = storedFileLinks(contract.signedCopy);
-  if (existing) return existing;
+  const current = contract.signedCopy?.url && contract.signedCopy.version === SIGNED_COPY_VERSION;
+  if (current) return storedFileLinks(contract.signedCopy);
+  const outdated = contract.signedCopy?.url ? contract.signedCopy : null;
 
   let built;
   try {
@@ -229,7 +230,7 @@ const signedCopyLinks = async (contract) => {
 
   const sha256 = crypto.createHash("sha256").update(built.bytes).digest("hex");
   const dataUri = `data:application/pdf;base64,${built.bytes.toString("base64")}`;
-  let file = { fileName: built.fileName, url: dataUri, publicId: "", sha256, builtAt: new Date() };
+  let file = { fileName: built.fileName, url: dataUri, publicId: "", sha256, builtAt: new Date(), version: SIGNED_COPY_VERSION };
 
   if (isCloudinaryReady()) {
     const result = await cloudinary.uploader.upload(
@@ -241,9 +242,12 @@ const signedCopyLinks = async (contract) => {
     console.warn("[Contract] Cloudinary not configured — storing signed copy as base64 (dev fallback)");
   }
 
-  // Only the first build is kept; a request that raced this one uses it.
+  // Replaces only what this request saw (nothing, or an outdated copy); a
+  // request that raced this one and won is used instead.
   const saved = await Contract.findOneAndUpdate(
-    { _id: contract._id, $or: [{ "signedCopy.url": { $in: ["", null] } }, { signedCopy: { $exists: false } }] },
+    outdated
+      ? { _id: contract._id, "signedCopy.url": outdated.url }
+      : { _id: contract._id, $or: [{ "signedCopy.url": { $in: ["", null] } }, { signedCopy: { $exists: false } }] },
     { $set: { signedCopy: file } },
     { new: true }
   ).lean();
@@ -251,6 +255,10 @@ const signedCopyLinks = async (contract) => {
     if (file.publicId) await destroyAsset(file.url, file.publicId).catch(() => {});
     const winner = await Contract.findById(contract._id).lean();
     return storedFileLinks(winner.signedCopy);
+  }
+  if (outdated?.publicId) {
+    await destroyAsset(outdated.url, outdated.publicId).catch((err) =>
+      console.warn("[Contract] could not remove the outdated signed copy:", err.message));
   }
   return storedFileLinks(saved.signedCopy);
 };

@@ -55,6 +55,7 @@ const contractSchema = new mongoose.Schema(
       publicId: { type: String, default: "" },
       sha256:   { type: String, default: "" },
       builtAt:  { type: Date, default: null },
+      version:  { type: Number, default: 0 },
     },
   },
   { timestamps: true }
