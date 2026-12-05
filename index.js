@@ -11,14 +11,11 @@ const config = require("./src/config/config.js");
 const jwt = require("jsonwebtoken");
 const { setIo, roomForUser } = require("./src/services/realtime");
 
-// Connect to MongoDB
-mongoose
-  .connect(config.mongoose.url, {
-    useNewUrlParser: true,
-    useUnifiedTopology: true,
-  })
-  .then(() => console.log("MongoDB connected"))
-  .catch((err) => console.log("MongoDB connection error:", err));
+const { connectDb } = require("./src/config/database");
+
+// Start connecting as soon as this server copy loads. Requests also wait for
+// the connection (see the handler at the bottom), and retry it if it failed.
+connectDb(config.mongoose.url).catch(() => {});
 
 // For local development and socket support
 if (require.main === module) {
@@ -87,4 +84,15 @@ if (require.main === module) {
   process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
-module.exports = app;
+// Vercel entry: make sure the database is connected before the app handles
+// the request. If it still can't connect, the request goes through anyway and
+// gets the app's normal error reply (with CORS headers), and the next request
+// tries to connect again.
+module.exports = async (req, res) => {
+  try {
+    await connectDb(config.mongoose.url);
+  } catch (_) {
+    /* already logged in connectDb */
+  }
+  return app(req, res);
+};
