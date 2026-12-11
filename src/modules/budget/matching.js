@@ -1,6 +1,6 @@
 /**
- * Fundraising: which donors fit a funding need
- * --------------------------------------------
+ * Budget management: which donors fit a funding request
+ * -----------------------------------------------------
  * Each donor is scored out of 100 against one need, on three things a funder
  * normally screens on first:
  *

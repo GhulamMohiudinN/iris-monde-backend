@@ -13,7 +13,7 @@ const ai = require("../modules/ai/route");
 const contract = require("../modules/contract/route");
 const platform = require("../modules/platform/route");
 const notification = require("../modules/notification/route");
-const fundraising = require("../modules/fundraising/route");
+const budget = require("../modules/budget/route");
 
 module.exports = (app) => {
   const apiV1Router = express.Router();
@@ -31,7 +31,7 @@ module.exports = (app) => {
   apiV1Router.use("/contracts", contract);
   apiV1Router.use("/platform", platform);
   apiV1Router.use("/notifications", notification);
-  apiV1Router.use("/fundraising", fundraising);
+  apiV1Router.use("/budget", budget);
 
   app.use("/api/v1", apiV1Router);
 };

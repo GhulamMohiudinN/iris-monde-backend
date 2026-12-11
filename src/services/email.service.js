@@ -57,6 +57,19 @@ const sendVerificationEmail = async (to, token) => {
 };
 
 
+/** A donor or investor confirming the email they applied with. */
+const sendDonorVerificationEmail = async (to, token) => {
+  const subject = 'Confirm your email — Iris Monde';
+  const html = renderActionEmail({
+    title: "Confirm your email",
+    bodyText: "Thank you for applying to join Iris Monde as a donor or investor. Confirm your email, then sign in to upload your verification (KYC) documents. Your organisation becomes visible to companies once it has been verified.",
+    buttonLabel: "Confirm email",
+    buttonUrl: `${config.Frontend_URL}/donor/verify?token=${token}`,
+    footerNote: "If you did not apply, you can safely ignore this email.",
+  });
+  await transport.sendMail({ from: config.email.from, to, subject, html });
+};
+
 const sendAddMemberInvitation = async ({
   to,
   adminName,
@@ -115,6 +128,7 @@ module.exports = {
   sendEmail,
   sendResetPasswordEmail,
   sendVerificationEmail,
+  sendDonorVerificationEmail,
   sendAddMemberInvitation,
   sendContractSignRequest,
   sendContractSignedNotification,

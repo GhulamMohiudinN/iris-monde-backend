@@ -1,9 +1,9 @@
 /**
- * Fundraising: matching donors to a funding need.
+ * Budget management: matching donors to a funding request.
  */
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { scoreDonor, matchDonors } = require("../src/modules/fundraising/matching");
+const { scoreDonor, matchDonors } = require("../src/modules/budget/matching");
 
 const need = (o = {}) => ({ title: "School kits", sector: "Education", region: "Senegal", amount: 20000, currency: "AUD", donorTypes: [], ...o });
 const donor = (o = {}) => ({ name: "D", type: "bank", status: "active", sectors: ["Education"], regions: ["Senegal"], minAmount: 5000, maxAmount: 50000, currency: "AUD", ...o });

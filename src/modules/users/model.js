@@ -43,7 +43,7 @@ const userSchema = new mongoose.Schema(
       // 'admin'  — administrator of one workspace.
       // 'member' — invited into one workspace.
       type: String,
-      enum: ['owner', 'admin', 'member'],
+      enum: ['owner', 'admin', 'member', 'donor'],
       default: 'member',
       required: true,
     },

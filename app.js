@@ -77,6 +77,7 @@ app.use("/api/v1/users/signin", authLimiter);
 app.use("/api/v1/users/signup", authLimiter);
 app.use("/api/v1/users/forgot-password", authLimiter);
 app.use("/api/v1/users/reset-password", authLimiter);
+app.use("/api/v1/budget/donor/signup", authLimiter);
 
 // normalize duplicate slashes in request paths
 app.use((req, res, next) => {

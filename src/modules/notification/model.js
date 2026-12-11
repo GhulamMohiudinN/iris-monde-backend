@@ -7,6 +7,7 @@ const NOTIFICATION_TYPES = [
   "obligation_assigned",
   "step_assigned",
   "due_date_reminder",
+  "budget_update",
 ];
 
 const notificationSchema = new mongoose.Schema(
