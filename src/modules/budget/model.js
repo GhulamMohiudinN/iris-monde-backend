@@ -112,6 +112,10 @@ const eventSchema = new mongoose.Schema(
     text: { type: String, required: true },
     // Admin-only notes (why automation held a request, who released what).
     companyCanSee: { type: Boolean, default: true },
+    // So each screen can word the entry in the reader's language; text stays
+    // as the English record and for entries made before codes existed.
+    code: { type: String },
+    params: { type: mongoose.Schema.Types.Mixed, default: undefined },
   },
   { _id: false }
 );
@@ -135,6 +139,7 @@ const fundingRequestSchema = new mongoose.Schema(
     decidedAutomatically: { type: Boolean, default: false },
     decidedBy: { type: ObjectId, ref: "User", default: null },
     automationHeldFor: { type: [String], default: [] }, // why the rules did not approve it
+    automationHeld: { type: [mongoose.Schema.Types.Mixed], default: [] }, // the same, as { code, params }
     events: { type: [eventSchema], default: [] },
   },
   { timestamps: true }

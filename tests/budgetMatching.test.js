@@ -58,3 +58,16 @@ test("matches are best first, and donors failing everything are left out", () =>
   const names = matchDonors(need(), donors).map((m) => m.donor.name);
   assert.deepEqual(names, ["Best", "Partial"]);
 });
+
+test("French and English names of a sector or place count as the same", () => {
+  const d = donor({ sectors: ["Health", "Small business"], regions: ["Côte d'Ivoire", "Sénégal"] });
+  assert.equal(scoreDonor(need({ sector: "Santé", region: "Senegal" }), d).score, 100);
+  assert.equal(scoreDonor(need({ sector: "petites entreprises", region: "Ivory Coast" }), d).score, 100);
+  assert.equal(scoreDonor(need({ sector: "Health", region: "Mali" }), donor({ sectors: ["santé"], regions: ["Monde entier"] })).score, 100);
+});
+
+test("every reason carries a code so it can be shown in the reader's language", () => {
+  const r = scoreDonor(need({ amount: 80000 }), donor());
+  assert.deepEqual(r.reasons.map((x) => x.code), ["funds_sector", "funds_region", "above_max"]);
+  assert.equal(r.reasons[2].params.limit, 50000);
+});

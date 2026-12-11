@@ -207,6 +207,13 @@ test("automation approves requests that pass every rule and holds the rest with 
     assert.equal(held.status, "submitted");
     const adminView = (await svc.adminListRequests({ status: "submitted" })).find((x) => String(x.id) === String(held.id));
     assert.match(adminView.automationHeldFor.join(" "), /below the 80% rule/);
+    assert.equal(adminView.automationHeld[0].code, "low_fit");
+    assert.equal(adminView.automationHeld[0].params.min, 80);
+    const companyView = (await svc.listCompanyRequests(c.wsId)).find((x) => String(x.id) === String(held.id));
+    assert.equal(companyView.statusCode, "under_review");
+    assert.equal(companyView.events[0].code, "submitted");
+    assert.equal(companyView.events[0].params.count, 1);
+    assert.ok(!companyView.events.some((e) => e.code === "held"), "why automation held it stays with the admin");
   } finally {
     await svc.updateSettings({ autoApproveRequests: false });
   }

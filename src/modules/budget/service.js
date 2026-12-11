@@ -193,8 +193,8 @@ async function tellCompany(workspaceId, title, message) {
   }
 }
 
-const addEvent = (request, text, companyCanSee = true) => {
-  request.events.push({ at: new Date(), text, companyCanSee });
+const addEvent = (request, text, companyCanSee = true, code = undefined, params = undefined) => {
+  request.events.push({ at: new Date(), text, companyCanSee, code, params });
 };
 
 // ─── Automation ───────────────────────────────────────────────────────────────
@@ -208,26 +208,33 @@ async function runAutomation(request) {
   if (request.status !== "submitted") return request;
   if (!settings.autoApproveRequests) {
     request.automationHeldFor = [];
+    request.automationHeld = [];
     await request.save();
     return request;
   }
 
   const reasons = [];
+  const held = [];
+  const hold = (text, code, params = {}) => { reasons.push(text); held.push({ code, params }); };
   const kyc = await companyKyc(request.workspaceId);
-  if (kyc.status !== "approved") reasons.push("The company is not verified yet");
-  if (!request.donors.length) reasons.push("No donors selected");
+  if (kyc.status !== "approved") hold("The company is not verified yet", "company_not_verified");
+  if (!request.donors.length) hold("No donors selected", "no_donors");
 
   const profiles = await DonorProfile.find({ _id: { $in: request.donors.map((d) => d.donorId) } }).lean();
   const byId = new Map(profiles.map((p) => [String(p._id), p]));
   for (const d of request.donors) {
     const p = byId.get(String(d.donorId));
-    if (!p || !isEligible(p)) reasons.push(`${donorRef(d.donorId)} is no longer eligible`);
-    else if (d.score < settings.minMatchScore) reasons.push(`${donorRef(d.donorId)} fits ${d.score}%, below the ${settings.minMatchScore}% rule`);
+    const ref = donorRef(d.donorId);
+    if (!p || !isEligible(p)) hold(`${ref} is no longer eligible`, "donor_not_eligible", { ref });
+    else if (d.score < settings.minMatchScore) {
+      hold(`${ref} fits ${d.score}%, below the ${settings.minMatchScore}% rule`, "low_fit", { ref, score: d.score, min: settings.minMatchScore });
+    }
   }
 
   if (reasons.length) {
     request.automationHeldFor = reasons;
-    addEvent(request, `Held for manual review: ${reasons.join("; ")}`, false);
+    request.automationHeld = held;
+    addEvent(request, `Held for manual review: ${reasons.join("; ")}`, false, "held", { reasons: held });
     await request.save();
     return request;
   }
@@ -242,10 +249,12 @@ async function approveRequest(request, { note, automatic, actorId = null }) {
   request.decidedAt = now;
   request.decidedAutomatically = !!automatic;
   request.automationHeldFor = [];
+  request.automationHeld = [];
   request.donors.forEach((d) => { d.sentAt = now; });
   addEvent(request, automatic
     ? `Approved automatically and sent to ${request.donors.length} donor(s)`
-    : `Approved by the admin and sent to ${request.donors.length} donor(s)`);
+    : `Approved by the admin and sent to ${request.donors.length} donor(s)`,
+  true, automatic ? "approved_auto" : "approved", { count: request.donors.length });
   if (actorId) request.decidedBy = actorId;
   await request.save();
   await tellCompany(request.workspaceId, "Funding request approved", `"${request.title}" was approved and sent to the selected donors.`);
@@ -430,14 +439,14 @@ async function donorReply(userId, requestId, payload = {}) {
   const entry = r.donors.find((d) => String(d.donorId) === String(p._id));
   entry.replies = entry.replies || [];
   entry.replies.push({ type, message, at: new Date(), status: "pending" });
-  addEvent(r, `${donorRef(p._id)} replied (${type.replace("_", " ")}), waiting for the admin`, false);
+  addEvent(r, `${donorRef(p._id)} replied (${type.replace("_", " ")}), waiting for the admin`, false, "donor_replied_pending", { ref: donorRef(p._id), type });
 
   const settings = await getSettings();
   if (settings.autoReleaseReplies) {
     const reply = entry.replies[entry.replies.length - 1];
     reply.status = "released";
     reply.decidedAt = new Date();
-    addEvent(r, `A donor replied: ${replyLabel(type)}`);
+    addEvent(r, `A donor replied: ${replyLabel(type)}`, true, "donor_replied", { type });
   }
   await r.save();
   if (settings.autoReleaseReplies) {
@@ -491,12 +500,17 @@ async function companyMatches(criteria = {}) {
   return matchDonors(need, donors.map(forMatching)).map((m) => briefDonor(m.donor, m.score));
 }
 
-const companyStatus = (r, kycStatus) => {
-  if (r.status === "approved") return "Sent to donors";
-  if (r.status === "rejected") return "Not approved";
-  if (kycStatus !== "approved") return "Waiting for company verification";
-  return "Under review";
+const companyStatusCode = (r, kycStatus) => {
+  if (r.status === "approved") return "sent";
+  if (r.status === "rejected") return "not_approved";
+  if (kycStatus !== "approved") return "waiting_company_kyc";
+  return "under_review";
 };
+const COMPANY_STATUS = {
+  sent: "Sent to donors", not_approved: "Not approved",
+  waiting_company_kyc: "Waiting for company verification", under_review: "Under review",
+};
+const companyStatus = (r, kycStatus) => COMPANY_STATUS[companyStatusCode(r, kycStatus)];
 
 const companyRequestView = (r, profiles, kycStatus) => ({
   id: r._id,
@@ -509,6 +523,7 @@ const companyRequestView = (r, profiles, kycStatus) => ({
   deadline: r.deadline,
   status: r.status,
   statusLabel: companyStatus(r, kycStatus),
+  statusCode: companyStatusCode(r, kycStatus),
   decisionNote: r.decisionNote,
   decidedAt: r.decidedAt,
   createdAt: r.createdAt,
@@ -523,7 +538,7 @@ const companyRequestView = (r, profiles, kycStatus) => ({
       replies: (d.replies || []).filter((x) => x.status === "released").map((x) => ({ type: x.type, message: x.message, at: x.at })),
     };
   }),
-  events: (r.events || []).filter((e) => e.companyCanSee).map((e) => ({ at: e.at, text: e.text })),
+  events: (r.events || []).filter((e) => e.companyCanSee).map((e) => ({ at: e.at, text: e.text, code: e.code, params: e.params })),
 });
 
 async function profilesById(requests) {
@@ -562,9 +577,9 @@ async function createRequest(workspaceId, actor, payload = {}, uploaded = []) {
     documents: await files.storeFiles(uploaded),
     donors: profiles.map((p) => ({ donorId: p._id, score: scoreDonor(need, forMatching(p))?.score || 0 })),
   });
-  addEvent(request, `Request submitted to the admin for review (${profiles.length} donor(s) selected)`);
+  addEvent(request, `Request submitted to the admin for review (${profiles.length} donor(s) selected)`, true, "submitted", { count: profiles.length });
   const kyc = await companyKyc(workspaceId);
-  if (kyc.status !== "approved") addEvent(request, "Your company must be verified before the admin can approve this request");
+  if (kyc.status !== "approved") addEvent(request, "Your company must be verified before the admin can approve this request", true, "needs_company_kyc");
   return runAutomation(request).then((r) => companyRequestView(r.toObject(), new Map(profiles.map((p) => [String(p._id), p])), kyc.status));
 }
 
@@ -676,7 +691,8 @@ async function adminDecideRequest(id, actor, payload = {}) {
     r.decisionNote = note;
     r.decidedAt = new Date();
     r.automationHeldFor = [];
-    addEvent(r, note ? `Not approved by the admin: ${note}` : "Not approved by the admin");
+    r.automationHeld = [];
+    addEvent(r, note ? `Not approved by the admin: ${note}` : "Not approved by the admin", true, "rejected", { note: note || "" });
     await r.save();
     await tellCompany(r.workspaceId, "Funding request not approved", `"${r.title}" was not approved.${note ? ` ${note}` : ""}`);
     return r;
@@ -713,8 +729,8 @@ async function adminDecideReply(id, donorId, index, payload = {}) {
   reply.status = decision === "release" ? "released" : "withheld";
   reply.adminNote = text(payload.note, "Note", MAX_LONG_TEXT);
   reply.decidedAt = new Date();
-  if (decision === "release") addEvent(r, `A donor replied: ${replyLabel(reply.type)}`);
-  else addEvent(r, `Reply from ${donorRef(donorId)} withheld by the admin`, false);
+  if (decision === "release") addEvent(r, `A donor replied: ${replyLabel(reply.type)}`, true, "donor_replied", { type: reply.type });
+  else addEvent(r, `Reply from ${donorRef(donorId)} withheld by the admin`, false, "reply_withheld", { ref: donorRef(donorId) });
   await r.save();
   if (decision === "release") {
     await tellCompany(r.workspaceId, "A donor replied", `A donor replied to "${r.title}": ${replyLabel(reply.type)}.`);
