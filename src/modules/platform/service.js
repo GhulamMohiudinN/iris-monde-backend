@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const httpStatus = require('http-status');
 const ApiError = require('../../utils/ApiError');
 const { User, Workspace } = require('../../models');
@@ -11,6 +12,47 @@ const MINUTE = 60 * 1000;
 // often onboarded ahead of a kick-off call, so a short window would strand
 // them exactly as the ten-minute team invites used to.
 const INVITATION_WINDOW_MINUTES = 7 * 24 * 60;
+
+/** Case-insensitive exact match on a company name, safe for names like "A+B (SA)". */
+const escapeRegex = (text) => String(text).replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
+const sameName = (name) => new RegExp('^' + escapeRegex(String(name).trim()) + '$', 'i');
+
+/**
+ * Sends an administrator their invitation and records when it went out.
+ * Returns { sent, error } rather than throwing: by the time this runs the
+ * records are already written, and the operator must be told the truth
+ * ("saved, but not sent") rather than see the whole action fail.
+ */
+const sendAdminInvitation = async ({ owner, admin, workspace }) => {
+  try {
+    await emailService.sendAddMemberInvitation({
+      to: admin.email,
+      adminName: owner?.name || 'Reseaux Access',
+      workspaceName: workspace.companyName || workspace.userName,
+      token: admin.resetToken,
+    });
+    admin.invitationSentAt = new Date();
+    await admin.save();
+    return { sent: true, error: null };
+  } catch (err) {
+    console.error(`[platform] invitation to ${admin.email} failed to send: ${err.message}`);
+    return { sent: false, error: err.message };
+  }
+};
+
+/** The company, or a 404 — also for an id that is not a valid id at all. */
+const findCompany = async (companyId) => {
+  const workspace = mongoose.isValidObjectId(companyId) ? await Workspace.findById(companyId) : null;
+  if (!workspace) {
+    throw new ApiError(httpStatus.NOT_FOUND, 'Company not found');
+  }
+  return workspace;
+};
+
+const freshInvitation = (admin) => {
+  admin.resetToken = crypto.randomBytes(32).toString('hex');
+  admin.resetTokenExpiry = new Date(Date.now() + INVITATION_WINDOW_MINUTES * MINUTE);
+};
 
 /**
  * Creates a client company and invites the person who will administer it.
@@ -35,9 +77,7 @@ const createClientCompany = async ({ owner, payload }) => {
     );
   }
 
-  const duplicateCompany = await Workspace.findOne({
-    companyName: new RegExp(`^${String(payload.companyName).trim()}$`, 'i'),
-  });
+  const duplicateCompany = await Workspace.findOne({ companyName: sameName(payload.companyName) });
   if (duplicateCompany) {
     throw new ApiError(httpStatus.BAD_REQUEST, 'A company with that name already exists.');
   }
@@ -83,20 +123,7 @@ const createClientCompany = async ({ owner, payload }) => {
   // worst outcome available: it cannot be created again ("already exists") and
   // nothing tells the operator it is there. The email is a notification, so a
   // send failure is reported and retried through resendCompanyInvitation.
-  let invitationSent = true;
-  let invitationError = null;
-  try {
-    await emailService.sendAddMemberInvitation({
-      to: admin.email,
-      adminName: owner?.name || 'Reseaux Access',
-      workspaceName: workspace.companyName || workspace.userName,
-      token: invitationToken,
-    });
-  } catch (err) {
-    invitationSent = false;
-    invitationError = err.message;
-    console.error(`[platform] invitation to ${admin.email} failed to send: ${err.message}`);
-  }
+  const { sent: invitationSent, error: invitationError } = await sendAdminInvitation({ owner, admin, workspace });
 
   return {
     company: {
@@ -127,10 +154,7 @@ const createClientCompany = async ({ owner, payload }) => {
  * becomes usable again.
  */
 const resendCompanyInvitation = async ({ owner, companyId }) => {
-  const workspace = await Workspace.findById(companyId);
-  if (!workspace) {
-    throw new ApiError(httpStatus.NOT_FOUND, 'Company not found');
-  }
+  const workspace = await findCompany(companyId);
 
   const admin = await User.findById(workspace.adminId);
   if (!admin) {
@@ -144,17 +168,13 @@ const resendCompanyInvitation = async ({ owner, companyId }) => {
     );
   }
 
-  const invitationToken = crypto.randomBytes(32).toString('hex');
-  admin.resetToken = invitationToken;
-  admin.resetTokenExpiry = new Date(Date.now() + INVITATION_WINDOW_MINUTES * MINUTE);
+  freshInvitation(admin);
   await admin.save();
 
-  await emailService.sendAddMemberInvitation({
-    to: admin.email,
-    adminName: owner?.name || 'Reseaux Access',
-    workspaceName: workspace.companyName || workspace.userName,
-    token: invitationToken,
-  });
+  const { sent, error } = await sendAdminInvitation({ owner, admin, workspace });
+  if (!sent) {
+    throw new ApiError(httpStatus.BAD_GATEWAY, `The invitation to ${admin.email} could not be sent: ${error}`);
+  }
 
   return {
     email: admin.email,
@@ -174,7 +194,7 @@ const listClientCompanies = async () => {
 
   const adminIds = workspaces.map((w) => w.adminId).filter(Boolean);
   const admins = await User.find({ _id: { $in: adminIds } })
-    .select('name email invitationStatus isEmailVerified lastActive')
+    .select('name email invitationStatus isEmailVerified lastActive invitationSentAt resetTokenExpiry')
     .lean();
   const adminById = new Map(admins.map((a) => [String(a._id), a]));
 
@@ -201,14 +221,102 @@ const listClientCompanies = async () => {
             invitationStatus: admin.invitationStatus,
             isEmailVerified: admin.isEmailVerified,
             lastActive: admin.lastActive,
+            invitationSentAt: admin.invitationSentAt,
+            invitationExpiresAt: admin.invitationStatus === 'accepted' ? null : admin.resetTokenExpiry,
           }
         : null,
     };
   });
 };
 
+/**
+ * Corrects a company after it was created: its name, and its administrator's
+ * name and email.
+ *
+ * The email is the usual reason. An invitation sent to a mistyped address can
+ * never arrive, and until now the only remedy was a new company under a new
+ * name, because the old one held both the name and the address. Changing the
+ * email sends a fresh invitation to the new address and voids the old link.
+ *
+ * Once the administrator has accepted, the address is theirs: they sign in
+ * with it, so it is not changed from here.
+ */
+const updateClientCompany = async ({ owner, companyId, payload }) => {
+  const workspace = await findCompany(companyId);
+  const admin = workspace.adminId ? await User.findById(workspace.adminId) : null;
+
+  if (payload.companyName !== undefined) {
+    const name = String(payload.companyName).trim();
+    const clash = await Workspace.findOne({ _id: { $ne: workspace._id }, companyName: sameName(name) });
+    if (clash) {
+      throw new ApiError(httpStatus.BAD_REQUEST, 'A company with that name already exists.');
+    }
+    workspace.companyName = name;
+  }
+
+  let emailChanged = false;
+  if (admin && payload.adminName !== undefined) {
+    admin.name = String(payload.adminName).trim();
+  }
+  if (admin && payload.adminEmail !== undefined) {
+    const email = String(payload.adminEmail).trim().toLowerCase();
+    if (email !== admin.email) {
+      if (admin.invitationStatus === 'accepted') {
+        throw new ApiError(
+          httpStatus.BAD_REQUEST,
+          `${admin.email} has already joined and signs in with that address, so it cannot be changed here.`
+        );
+      }
+      const taken = await User.findOne({ email, _id: { $ne: admin._id } });
+      if (taken) {
+        throw new ApiError(
+          httpStatus.BAD_REQUEST,
+          'That email already belongs to an account. Use a different address for the company administrator.'
+        );
+      }
+      admin.email = email;
+      if (workspace.adminEmail) workspace.adminEmail = email;
+      freshInvitation(admin);
+      emailChanged = true;
+    }
+  }
+
+  await workspace.save();
+  if (admin) await admin.save();
+
+  let invitationSent = null;
+  let invitationError = null;
+  if (emailChanged) {
+    ({ sent: invitationSent, error: invitationError } = await sendAdminInvitation({ owner, admin, workspace }));
+  }
+
+  return {
+    company: { id: workspace._id, companyName: workspace.companyName },
+    administrator: admin ? { name: admin.name, email: admin.email } : null,
+    emailChanged,
+    invitationSent,
+    invitationError,
+  };
+};
+
+/**
+ * Deletes a client company and everything in it: its users, processes,
+ * reports, contracts and uploaded files. Uses the same routine as a workspace
+ * owner deleting their own workspace, so nothing is left behind.
+ */
+const deleteClientCompany = async ({ companyId }) => {
+  await findCompany(companyId);
+  const result = await workspaceService.deleteWorkspaceAndData(companyId);
+  if (!result) {
+    throw new ApiError(httpStatus.NOT_FOUND, 'Company not found');
+  }
+  return result;
+};
+
 module.exports = {
   createClientCompany,
+  updateClientCompany,
+  deleteClientCompany,
   resendCompanyInvitation,
   listClientCompanies,
   INVITATION_WINDOW_MINUTES,

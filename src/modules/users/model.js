@@ -78,6 +78,12 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    // When the latest invitation email was handed to the mail provider, so the
+    // person who sent it can see that it went out and when.
+    invitationSentAt: {
+      type: Date,
+      default: null
+    },
 
     // ── Brute-force protection ──────────────────────────────────────────────
     // Per-account, and deliberately separate from the per-IP rate limiter in

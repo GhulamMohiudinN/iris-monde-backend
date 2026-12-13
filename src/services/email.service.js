@@ -59,7 +59,7 @@ const sendVerificationEmail = async (to, token) => {
 
 /** A donor or investor confirming the email they applied with. */
 const sendDonorVerificationEmail = async (to, token) => {
-  const subject = 'Confirm your email — Iris Monde';
+  const subject = 'Confirm your email â€” Iris Monde';
   const html = renderActionEmail({
     title: "Confirm your email",
     bodyText: "Thank you for applying to join Iris Monde as a donor or investor. Confirm your email, then sign in to upload your verification (KYC) documents. Your organisation becomes visible to companies once it has been verified.",

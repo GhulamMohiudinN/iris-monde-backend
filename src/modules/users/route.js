@@ -13,6 +13,7 @@ router
     .post('/forgot-password', userController.forgotPassword)
     .post('/reset-password/:token', userController.resetPassword)
     .post('/invite-team-members', auth(), isSuperAdmin(), userController.inviteTeamMember)
+    .post('/resend-invitation/:userId', auth(), isSuperAdmin(), userController.resendMemberInvitation)
     .patch('/update-team-members/:userId', auth(), isSuperAdmin(), userController.updateTeamMember)
     .get('/workspace-users', auth(), userController.getWorkspaceUsers)
     .get('/profile', auth(), userController.getMyProfile)

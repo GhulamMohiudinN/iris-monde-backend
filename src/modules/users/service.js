@@ -16,6 +16,7 @@ const { tokenTypes } = require('../../config/tokens');
 //   • an expired invite strands the invitee, because inviteTeamMember refuses
 //     to re-invite an email that already exists
 // Raising these via env still works; lowering them below the floor does not.
+const mongoose = require('mongoose');
 const MINUTE = 60 * 1000;
 const VERIFY_EMAIL_WINDOW_MINUTES = Math.max(
     Number(config.jwt.verifyEmailExpirationMinutes) || 0,
@@ -420,6 +421,8 @@ const inviteTeamMember = async ({ adminUser, payload }) => {
             workspaceName: existingWorkspace?.companyName || existingWorkspace?.userName || 'Workspace',
             token: invitationToken,
         });
+        existing.invitationSentAt = new Date();
+        await existing.save();
 
         return {
             id: existing._id,
@@ -460,6 +463,8 @@ const inviteTeamMember = async ({ adminUser, payload }) => {
         workspaceName: workspace?.companyName || workspace?.userName || 'Workspace',
         token: invitationToken,
     });
+    invitedMember.invitationSentAt = new Date();
+    await invitedMember.save();
 
     return {
         id: invitedMember._id,
@@ -473,6 +478,42 @@ const inviteTeamMember = async ({ adminUser, payload }) => {
         isEmailVerified: invitedMember.isEmailVerified,
         invitationStatus: invitedMember.invitationStatus,
     };
+};
+
+/**
+ * Sends a pending member a fresh invitation from the Users list.
+ *
+ * Re-inviting was possible before only by typing the same person into Add
+ * member again, which nobody would guess. A new token is minted each time, so
+ * an expired link becomes usable again and the previous one stops working.
+ */
+const resendMemberInvitation = async ({ adminUser, memberId }) => {
+    if (!adminUser?.workspaceId) {
+        throw new ApiError(httpStatus.BAD_REQUEST, 'Admin workspace not found');
+    }
+    const member = mongoose.isValidObjectId(memberId) ? await User.findById(memberId) : null;
+    if (!member || String(member.workspaceId || '') !== String(adminUser.workspaceId) || member.userType !== 'member') {
+        throw new ApiError(httpStatus.NOT_FOUND, 'Team member not found');
+    }
+    if (member.invitationStatus !== 'pending') {
+        throw new ApiError(httpStatus.BAD_REQUEST, `${member.email} has already joined the workspace.`);
+    }
+
+    member.resetToken = crypto.randomBytes(32).toString('hex');
+    member.resetTokenExpiry = new Date(Date.now() + INVITATION_WINDOW_MINUTES * MINUTE);
+    await member.save();
+
+    const workspace = await Workspace.findById(adminUser.workspaceId).select('companyName userName');
+    await emailService.sendAddMemberInvitation({
+        to: member.email,
+        adminName: adminUser.name || 'Admin',
+        workspaceName: workspace?.companyName || workspace?.userName || 'Workspace',
+        token: member.resetToken,
+    });
+    member.invitationSentAt = new Date();
+    await member.save();
+
+    return { id: member._id, email: member.email, invitationSentAt: member.invitationSentAt };
 };
 
 const updateTeamMemberBySuperAdmin = async ({ adminUser, memberId, payload }) => {
@@ -590,6 +631,7 @@ module.exports = {
     deleteUserById,
     inviteTeamMember,
     updateTeamMemberBySuperAdmin,
+    resendMemberInvitation,
     acceptInvitationByToken,
     changeUserPassword,
 };

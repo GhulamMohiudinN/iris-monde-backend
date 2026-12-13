@@ -338,3 +338,135 @@ test("the company list reports administrator state so a dead invitation is visib
   assert.equal(acme.administrator.invitationStatus, "accepted");
   assert.ok(acme.userCount >= 1);
 });
+
+// ── Correcting and removing a company ────────────────────────────────────────
+// Before these, a company could only be created. An invitation sent to a
+// mistyped address could never arrive, and the company holding that name and
+// address could be neither fixed nor removed.
+
+test("the list shows when the invitation was sent and when it expires", async () => {
+  const companies = await platformService.listClientCompanies();
+  const globex = companies.find((c) => c.companyName === "Globex Ltd");
+  assert.ok(globex.administrator.invitationSentAt instanceof Date);
+  assert.ok(globex.administrator.invitationExpiresAt > new Date());
+});
+
+test("correcting a mistyped administrator email re-invites the new address and voids the old link", async () => {
+  const created = await platformService.createClientCompany({
+    owner,
+    payload: { companyName: "Typo & Co (SA)", adminName: "Awa", adminEmail: "awa@gmial.test" },
+  });
+  const oldToken = sentEmails.at(-1).token;
+
+  const result = await platformService.updateClientCompany({
+    owner,
+    companyId: created.company.id,
+    payload: { adminEmail: "Awa@Gmail.test", adminName: "Awa Ndiaye", companyName: "Typo & Co (Senegal)" },
+  });
+  assert.equal(result.emailChanged, true);
+  assert.equal(result.invitationSent, true);
+  assert.equal(sentEmails.at(-1).to, "awa@gmail.test");
+  assert.notEqual(sentEmails.at(-1).token, oldToken);
+
+  await assert.rejects(
+    () => userService.acceptInvitationByToken({ token: oldToken, password: "Password123" }),
+    /Invalid or expired/
+  );
+  const admin = await User.findOne({ email: "awa@gmail.test" });
+  assert.equal(admin.name, "Awa Ndiaye");
+  const ws = await Workspace.findById(created.company.id);
+  assert.equal(ws.companyName, "Typo & Co (Senegal)");
+});
+
+test("renaming alone sends no email", async () => {
+  const before = sentEmails.length;
+  const globex = (await platformService.listClientCompanies()).find((c) => c.companyName === "Globex Ltd");
+  const result = await platformService.updateClientCompany({
+    owner, companyId: globex.id, payload: { companyName: "Globex Limited" },
+  });
+  assert.equal(result.emailChanged, false);
+  assert.equal(sentEmails.length, before);
+});
+
+test("an edit cannot take another company's name or another account's email", async () => {
+  const globex = (await platformService.listClientCompanies()).find((c) => c.companyName === "Globex Limited");
+  await assert.rejects(
+    () => platformService.updateClientCompany({ owner, companyId: globex.id, payload: { companyName: "acme pty ltd" } }),
+    /already exists/
+  );
+  await assert.rejects(
+    () => platformService.updateClientCompany({ owner, companyId: globex.id, payload: { adminEmail: "operator@reseauxaccess.test" } }),
+    /already belongs/
+  );
+});
+
+test("an administrator who already joined keeps their sign-in email", async () => {
+  const acme = (await platformService.listClientCompanies()).find((c) => c.companyName === "Acme Pty Ltd");
+  await assert.rejects(
+    () => platformService.updateClientCompany({ owner, companyId: acme.id, payload: { adminEmail: "new@acme.test" } }),
+    /already joined/
+  );
+});
+
+test("deleting a company removes it and its people, so the address can be used again", async () => {
+  const typo = (await platformService.listClientCompanies()).find((c) => c.companyName === "Typo & Co (Senegal)");
+  const result = await platformService.deleteClientCompany({ companyId: typo.id });
+  assert.equal(result.companyName, "Typo & Co (Senegal)");
+  assert.equal(await Workspace.countDocuments({ _id: typo.id }), 0);
+  assert.equal(await User.countDocuments({ email: "awa@gmail.test" }), 0);
+
+  const again = await platformService.createClientCompany({
+    owner,
+    payload: { companyName: "Typo & Co (Senegal)", adminName: "Awa", adminEmail: "awa@gmail.test" },
+  });
+  assert.ok(again.company.id);
+});
+
+test("editing or deleting an unknown or malformed company id is a clean 404", async () => {
+  for (const companyId of [new mongoose.Types.ObjectId().toString(), "not-an-id"]) {
+    await assert.rejects(
+      () => platformService.deleteClientCompany({ companyId }),
+      (err) => err.statusCode === 404
+    );
+    await assert.rejects(
+      () => platformService.updateClientCompany({ owner, companyId, payload: { companyName: "X Y" } }),
+      (err) => err.statusCode === 404
+    );
+  }
+});
+
+// ── Resending a team member's invitation from the Users list ────────────────
+
+test("a workspace admin can resend a pending member's invitation; a fresh link replaces the old one", async () => {
+  const acmeAdmin = await User.findOne({ email: "jane@acme.test" });
+  assert.ok(acmeAdmin, "fixture: Acme's administrator");
+  const invited = await userService.inviteTeamMember({
+    adminUser: acmeAdmin,
+    payload: { name: "Moussa", email: "moussa@acme.test", role: "editor", rate: 40 },
+  });
+  const firstToken = sentEmails.at(-1).token;
+
+  const result = await userService.resendMemberInvitation({ adminUser: acmeAdmin, memberId: String(invited.id) });
+  assert.equal(result.email, "moussa@acme.test");
+  assert.ok(result.invitationSentAt instanceof Date);
+  assert.notEqual(sentEmails.at(-1).token, firstToken);
+  assert.equal(sentEmails.at(-1).to, "moussa@acme.test");
+
+  // Another company's admin cannot reach this member.
+  const otherAdmin = await User.findOne({ email: "awa@gmail.test" });
+  await assert.rejects(
+    () => userService.resendMemberInvitation({ adminUser: otherAdmin, memberId: String(invited.id) }),
+    (err) => err.statusCode === 404
+  );
+
+  // Once they have joined there is nothing to resend.
+  await userService.acceptInvitationByToken({ token: sentEmails.at(-1).token, password: "Password123" });
+  await assert.rejects(
+    () => userService.resendMemberInvitation({ adminUser: acmeAdmin, memberId: String(invited.id) }),
+    /already joined/
+  );
+  await assert.rejects(
+    () => userService.resendMemberInvitation({ adminUser: acmeAdmin, memberId: "not-an-id" }),
+    (err) => err.statusCode === 404
+  );
+});

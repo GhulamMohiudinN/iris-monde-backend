@@ -352,6 +352,18 @@ const inviteTeamMember = catchAsync(async (req, res) => {
   });
 });
 
+const resendMemberInvitation = catchAsync(async (req, res) => {
+  const result = await userService.resendMemberInvitation({
+    adminUser: req.user,
+    memberId: req.params.userId,
+  });
+  return res.send({
+    success: true,
+    message: `A new invitation has been sent to ${result.email}.`,
+    ...result,
+  });
+});
+
 const updateTeamMember = catchAsync(async (req, res) => {
   const validationResult = userValidation.validateUpdateTeamMemberInputs({
     ...req.body,
@@ -435,6 +447,7 @@ module.exports = {
   updateUser,
   deleteUser,
   inviteTeamMember,
+  resendMemberInvitation,
   updateTeamMember,
   acceptInvitation,
   changePassword,
