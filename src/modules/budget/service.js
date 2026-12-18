@@ -15,6 +15,7 @@ const MAX_LONG_TEXT = 5000;
 const MAX_LIST = 30;
 const MAX_DONORS_PER_REQUEST = 20;
 const VERIFY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const INVITE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 const bad = (message) => new ApiError(httpStatus.BAD_REQUEST, message);
 const notFound = (what) => new ApiError(httpStatus.NOT_FOUND, `${what} not found`);
@@ -193,6 +194,27 @@ async function tellCompany(workspaceId, title, message) {
   }
 }
 
+/**
+ * Emails donors about something the admin did. Each one is sent on its own and a
+ * failure is only logged: the decision is already saved and shows in the donor area.
+ */
+async function emailDonors(profiles, build) {
+  const emailService = require("../../services/email.service");
+  const users = await User.find({ _id: { $in: profiles.map((p) => p.userId) } }).select("email").lean();
+  const emailOf = new Map(users.map((u) => [String(u._id), u.email]));
+  await Promise.all(profiles.map(async (p) => {
+    const to = emailOf.get(String(p.userId));
+    if (!to) return;
+    try {
+      await emailService.sendDonorNotice({ to, ...build(p) });
+    } catch (err) {
+      console.error(`[budget] could not email donor ${donorRef(p._id)}: ${err.message}`);
+    }
+  }));
+}
+
+const money = (value, cur) => (value == null ? "" : `${cur || ""} ${Number(value).toLocaleString("en-AU")}`.trim());
+
 const addEvent = (request, text, companyCanSee = true, code = undefined, params = undefined) => {
   request.events.push({ at: new Date(), text, companyCanSee, code, params });
 };
@@ -258,6 +280,14 @@ async function approveRequest(request, { note, automatic, actorId = null }) {
   if (actorId) request.decidedBy = actorId;
   await request.save();
   await tellCompany(request.workspaceId, "Funding request approved", `"${request.title}" was approved and sent to the selected donors.`);
+
+  const profiles = await DonorProfile.find({ _id: { $in: request.donors.map((d) => d.donorId) } }).lean();
+  const amountText = money(request.amount, request.currency);
+  await emailDonors(profiles, (p) => ({
+    subject: `New funding request: ${request.title} — Iris Monde`,
+    title: "You have a new funding request",
+    bodyText: `Hello ${p.contactName || p.organisationName}, a verified company has sent ${p.organisationName} a funding request through Iris Monde: "${request.title}"${amountText ? ` (${amountText})` : ""}. Sign in to your donor area to read it, open the documents and reply.`,
+  }));
   return request;
 }
 
@@ -766,9 +796,86 @@ const decideKyc = (kyc, actor, payload) => {
 
 async function adminDecideDonorKyc(id, actor, payload = {}) {
   const p = await donorById(id);
-  decideKyc(p.kyc, actor, payload);
+  const decision = decideKyc(p.kyc, actor, payload);
   await p.save();
+  await emailDonors([p], () => (decision === "approve"
+    ? {
+      subject: "Your organisation is verified — Iris Monde",
+      title: "Your organisation is verified",
+      bodyText: `Good news: ${p.organisationName} has been verified on Iris Monde. Companies can now select you, and every funding request the admin approves for you will arrive in your donor area. We will email you each time.`,
+    }
+    : {
+      subject: "Your verification needs attention — Iris Monde",
+      title: "Your verification needs attention",
+      bodyText: `The verification of ${p.organisationName} was not approved yet. What is needed: ${p.kyc.note} Sign in to your donor area to upload the missing documents.`,
+    }));
   return p;
+}
+
+/**
+ * The admin adds a donor or investor directly, without them applying first.
+ * They get an email to set their password, then upload their KYC like anyone else.
+ * Inviting again someone who has not accepted yet sends a fresh link.
+ */
+async function adminInviteDonor(actor, payload = {}) {
+  const { generateUniqueUsername } = require("../users/service");
+
+  const email = text(payload.email, "Email").toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad("Enter a valid email address");
+  const profile = clean(payload, DONOR_PROFILE_FIELDS);
+  if (!profile.organisationName) throw bad("Organisation name is required");
+  if (!profile.contactName) throw bad("Contact name is required");
+  checkRange(profile.minAmount, profile.maxAmount);
+
+  let user = await User.findOne({ email });
+  if (user && (user.userType !== "donor" || user.isEmailVerified)) {
+    throw bad("An account with this email already exists.");
+  }
+  if (!user) {
+    user = await User.create({
+      name: profile.contactName,
+      email,
+      username: await generateUniqueUsername(profile.contactName),
+      // Nobody knows this one; the donor chooses their own from the email link.
+      password: `${crypto.randomBytes(24).toString("hex")}A1`,
+      userType: "donor",
+      role: "viewer",
+      isEmailVerified: false,
+    });
+  } else {
+    user.name = profile.contactName;
+  }
+  const p = await DonorProfile.findOneAndUpdate(
+    { userId: user._id },
+    { $set: { ...profile, invitedBy: actor?._id || null } },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  );
+  return sendDonorInvite(user, p);
+}
+
+async function sendDonorInvite(user, p) {
+  const emailService = require("../../services/email.service");
+  const token = crypto.randomBytes(32).toString("hex");
+  user.resetToken = token;
+  user.resetTokenExpiry = new Date(Date.now() + INVITE_WINDOW_MS);
+  await user.save();
+  try {
+    await emailService.sendDonorInvitation({ to: user.email, contactName: p.contactName, organisationName: p.organisationName, token });
+  } catch (err) {
+    console.error(`[budget] donor invitation email failed: ${err.message}`);
+    return { email: user.email, organisationName: p.organisationName, emailSent: false };
+  }
+  p.invitedAt = new Date();
+  await p.save();
+  return { email: user.email, organisationName: p.organisationName, emailSent: true };
+}
+
+async function adminResendDonorInvite(id) {
+  const p = await donorById(id);
+  const user = await User.findById(p.userId);
+  if (!user) throw notFound("Donor");
+  if (user.isEmailVerified) throw bad(`${p.organisationName} has already joined.`);
+  return sendDonorInvite(user, p);
 }
 
 async function adminSetDonorSuspended(id, suspended) {
@@ -828,7 +935,7 @@ module.exports = {
   companyDocumentLinks, companyKycDocumentLinks,
   // admin
   adminOverview, adminListRequests, adminRequestMatches, adminDecideRequest, adminDecideReply,
-  adminListDonors, adminDecideDonorKyc, adminSetDonorSuspended, adminListCompanies, adminDecideCompanyKyc,
+  adminListDonors, adminDecideDonorKyc, adminInviteDonor, adminResendDonorInvite, adminSetDonorSuspended, adminListCompanies, adminDecideCompanyKyc,
   adminDocumentLinks,
   // for tests
   donorRef, publicAbout,

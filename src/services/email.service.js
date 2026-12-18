@@ -21,11 +21,12 @@ const renderActionEmail = ({ title, bodyText, buttonLabel, buttonUrl, footerNote
 
   return html
     .replace(/{{logoUrl}}/g, logoUrl)
-    .replace(/{{title}}/g, title)
-    .replace(/{{bodyText}}/g, bodyText)
-    .replace(/{{buttonLabel}}/g, buttonLabel)
-    .replace(/{{buttonUrl}}/g, buttonUrl)
-    .replace(/{{footerNote}}/g, footerNote)
+    // Functions, so a "$" in the text (an amount, say) is never read as a pattern.
+    .replace(/{{title}}/g, () => title)
+    .replace(/{{bodyText}}/g, () => bodyText)
+    .replace(/{{buttonLabel}}/g, () => buttonLabel)
+    .replace(/{{buttonUrl}}/g, () => buttonUrl)
+    .replace(/{{footerNote}}/g, () => footerNote)
     .replace(/{{year}}/g, new Date().getFullYear());
 };
 
@@ -66,6 +67,37 @@ const sendDonorVerificationEmail = async (to, token) => {
     buttonLabel: "Confirm email",
     buttonUrl: `${config.Frontend_URL}/donor/verify?token=${token}`,
     footerNote: "If you did not apply, you can safely ignore this email.",
+  });
+  await transport.sendMail({ from: config.email.from, to, subject, html });
+};
+
+// Text people typed (a request title, an organisation name, an admin's note)
+// goes into the HTML email as text, never as markup.
+const escapeHtml = (value) => String(value ?? "")
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+/** The platform admin invites a donor or investor; the link sets their password. */
+const sendDonorInvitation = async ({ to, contactName, organisationName, token }) => {
+  const subject = 'You are invited to join Iris Monde as a donor';
+  const html = renderActionEmail({
+    title: "You are invited to Iris Monde",
+    bodyText: `Hi ${escapeHtml(contactName || "there")}, Reseaux Access has invited ${escapeHtml(organisationName)} to join Iris Monde as a donor or investor. Choose a password to open your donor area, then upload your verification (KYC) documents. Funding requests reach you once your organisation is verified.`,
+    buttonLabel: "Set my password",
+    buttonUrl: `${config.Frontend_URL}/reset-password?token=${token}&invite=1`,
+    footerNote: "This link is valid for 7 days. If you were not expecting this, you can safely ignore this email.",
+  });
+  await transport.sendMail({ from: config.email.from, to, subject, html });
+};
+
+/** Something the admin did that the donor must know about, with a link to the donor area. */
+const sendDonorNotice = async ({ to, subject, title, bodyText, footerNote }) => {
+  const html = renderActionEmail({
+    title: escapeHtml(title),
+    bodyText: escapeHtml(bodyText),
+    buttonLabel: "Open my donor area",
+    buttonUrl: `${config.Frontend_URL}/donor`,
+    footerNote: escapeHtml(footerNote || "This is an automatic notification from Iris Monde."),
   });
   await transport.sendMail({ from: config.email.from, to, subject, html });
 };
@@ -129,6 +161,8 @@ module.exports = {
   sendResetPasswordEmail,
   sendVerificationEmail,
   sendDonorVerificationEmail,
+  sendDonorInvitation,
+  sendDonorNotice,
   sendAddMemberInvitation,
   sendContractSignRequest,
   sendContractSignedNotification,

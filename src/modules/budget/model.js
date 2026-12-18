@@ -69,6 +69,9 @@ const donorProfileSchema = new mongoose.Schema(
     currency: { type: String, default: "AUD", trim: true, uppercase: true },
     kyc: { type: kycSchema, default: () => ({}) },
     suspended: { type: Boolean, default: false },
+    // Set when the admin added this donor directly instead of the donor applying.
+    invitedBy: { type: ObjectId, ref: "User", default: null },
+    invitedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

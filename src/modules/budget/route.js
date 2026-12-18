@@ -53,6 +53,8 @@ router
   .post("/admin/requests/:requestId/decision", ...admin, ctrl.adminDecideRequest)
   .post("/admin/requests/:requestId/replies/:donorId/:index", ...admin, ctrl.adminDecideReply)
   .get("/admin/donors", ...admin, ctrl.adminDonors)
+  .post("/admin/donors/invite", ...admin, ctrl.adminInviteDonor)
+  .post("/admin/donors/:donorId/resend-invitation", ...admin, ctrl.adminResendDonorInvite)
   .post("/admin/donors/:donorId/kyc", ...admin, ctrl.adminDonorKyc)
   .post("/admin/donors/:donorId/suspend", ...admin, ctrl.adminDonorSuspend)
   .get("/admin/companies", ...admin, ctrl.adminCompanies)

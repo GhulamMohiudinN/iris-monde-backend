@@ -45,6 +45,8 @@ module.exports = {
     await svc.adminDecideDonorKyc(req.params.donorId, req.user, req.body);
     ok(res, {});
   }),
+  adminInviteDonor: catchAsync(async (req, res) => ok(res, await svc.adminInviteDonor(req.user, req.body), httpStatus.CREATED)),
+  adminResendDonorInvite: catchAsync(async (req, res) => ok(res, await svc.adminResendDonorInvite(req.params.donorId))),
   adminDonorSuspend: catchAsync(async (req, res) => {
     await svc.adminSetDonorSuspended(req.params.donorId, req.body?.suspended);
     ok(res, {});

@@ -28,6 +28,10 @@ const { isSuperAdmin, isPlatformOwner } = require("../src/middlewares/auth");
 // No mail and no cloud storage in tests.
 const sentEmails = [];
 emailService.sendDonorVerificationEmail = async (to, token) => { sentEmails.push({ to, token }); };
+const notices = [];
+emailService.sendDonorNotice = async (mail) => { notices.push(mail); };
+const invitations = [];
+emailService.sendDonorInvitation = async (mail) => { invitations.push(mail); };
 files.storeFiles = async (list = []) => list.map((f) => ({ fileName: f.originalname, fileType: f.mimetype, fileSize: f.size, url: "data:text/plain;base64,eA==", publicId: "" }));
 const doc = (name = "kyc.pdf") => ({ originalname: name, mimetype: "application/pdf", size: 10, buffer: Buffer.from("x") });
 
@@ -266,4 +270,65 @@ test("each side's routes refuse the other sides", async () => {
   assert.equal(await runGuard(isPlatformOwner, owner), true);
   assert.equal(await runGuard(isPlatformOwner, c.admin.toObject()), false);
   assert.equal(await runGuard(isPlatformOwner, d.user.toObject()), false);
+});
+
+test("the donor gets an email when the admin verifies them, sends them a request, or sends their KYC back", async () => {
+  const d = await donor({ organisationName: "Emailed Org" });
+  await svc.submitDonorKyc(d.user._id, [doc()]);
+  await svc.adminDecideDonorKyc(d.profile._id, operator, { decision: "reject", note: "The registration certificate is missing." });
+  assert.ok(notices.some((n) => n.to === d.email && /needs attention/.test(n.subject) && /registration certificate/.test(n.bodyText)));
+
+  await svc.submitDonorKyc(d.user._id, [doc("certificate.pdf")]);
+  await svc.adminDecideDonorKyc(d.profile._id, operator, { decision: "approve" });
+  assert.ok(notices.some((n) => n.to === d.email && /verified/.test(n.subject)));
+
+  const c = await verifiedCompany("mailco");
+  const r = await svc.createRequest(c.wsId, c.admin, { ...REQUEST, title: "Fishing boats", donorIds: [String(d.profile._id)] });
+  assert.ok(!notices.some((n) => /Fishing boats/.test(n.subject)), "nothing is emailed before the admin approves");
+  await svc.adminDecideRequest(r.id, operator, { decision: "approve" });
+  const mail = notices.find((n) => n.to === d.email && /Fishing boats/.test(n.subject));
+  assert.ok(mail);
+  assert.match(mail.bodyText, /AUD 25,000/);
+});
+
+test("the admin can invite a donor directly; the link sets their password and they then go through KYC", async () => {
+  const usersService = require("../src/modules/users/service");
+  const email = `invited${(seq += 1)}@example.com`;
+  const result = await svc.adminInviteDonor(operator, {
+    email, organisationName: "Invited Bank", contactName: "Moussa Ndiaye", type: "bank", sectors: "Agriculture",
+  });
+  assert.equal(result.emailSent, true);
+  const invite = invitations.find((i) => i.to === email);
+  assert.ok(invite?.token);
+  assert.equal(invite.organisationName, "Invited Bank");
+
+  const user = await User.findOne({ email });
+  assert.equal(user.userType, "donor");
+  assert.equal(user.isEmailVerified, false);
+  const profile = await DonorProfile.findOne({ userId: user._id });
+  assert.ok(profile.invitedAt);
+  assert.equal(profile.kyc.status, "not_submitted");
+
+  // Inviting again before they accept sends a fresh link; resend does too.
+  await svc.adminInviteDonor(operator, { email, organisationName: "Invited Bank", contactName: "Moussa Ndiaye" });
+  await svc.adminResendDonorInvite(profile._id);
+  const latest = invitations.filter((i) => i.to === email).pop();
+  assert.equal(await User.countDocuments({ email }), 1);
+
+  await usersService.resetPasswordByToken({ token: latest.token, password: "Chosen123" });
+  const joined = await User.findOne({ email });
+  assert.equal(joined.isEmailVerified, true);
+  assert.ok(await joined.isPasswordMatch("Chosen123"));
+  await assert.rejects(svc.adminResendDonorInvite(profile._id), /already joined/);
+  await assert.rejects(svc.adminInviteDonor(operator, { email, organisationName: "X", contactName: "Y" }), /already exists/);
+
+  // Not visible to companies until KYC is approved, like any donor.
+  const matches = await svc.companyMatches({ sector: "Agriculture" });
+  assert.ok(!matches.some((m) => String(m.id) === String(profile._id)));
+});
+
+test("an invitation cannot take a company account's email", async () => {
+  const c = await company("taken");
+  await assert.rejects(svc.adminInviteDonor(operator, { email: c.admin.email, organisationName: "X", contactName: "Y" }), /already exists/);
+  await assert.rejects(svc.adminInviteDonor(operator, { email: "not-an-email", organisationName: "X", contactName: "Y" }), /valid email/);
 });
