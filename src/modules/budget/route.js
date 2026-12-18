@@ -8,6 +8,8 @@ const ctrl = require("./controller");
 
 // KYC papers and request attachments: PDF, Word or a photo/scan, 10 MB each.
 const upload = multer({
+  // Browsers send file names in UTF-8; the default (latin1) garbles accents and dashes.
+  defParamCharset: "utf8",
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024, files: 5 },
   fileFilter: buildFileFilter(["pdf", "doc", "docx", "png", "jpg", "jpeg"]),

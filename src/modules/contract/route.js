@@ -8,6 +8,8 @@ const ctrl = require("./controller");
 // The document the recipient reads before signing. PDF or Word only — the
 // sign page has to be able to show or hand over whatever arrives here.
 const upload = multer({
+  // Browsers send file names in UTF-8; the default (latin1) garbles accents and dashes.
+  defParamCharset: "utf8",
   storage: multer.memoryStorage(),
   limits:  { fileSize: 10 * 1024 * 1024 }, // 10 MB
   fileFilter: buildFileFilter(["pdf", "doc", "docx"]),

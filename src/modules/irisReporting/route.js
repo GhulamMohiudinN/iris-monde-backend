@@ -8,6 +8,8 @@ const ctrl    = require("./controller");
 const router = express.Router();
 
 const upload = multer({
+  // Browsers send file names in UTF-8; the default (latin1) garbles accents and dashes.
+  defParamCharset: "utf8",
   storage: multer.memoryStorage(),
   limits:  { fileSize: 10 * 1024 * 1024 }, // 10 MB
   // Mirrors the `accept` list on the evidence-upload input in the UI.
