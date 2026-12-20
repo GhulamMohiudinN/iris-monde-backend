@@ -8,4 +8,14 @@ const sendInvoice = catchAsync(async (req, res) => {
   res.status(httpStatus.OK).json({ success: true, ...result });
 });
 
-module.exports = { sendInvoice };
+const listInvoices = catchAsync(async (req, res) => {
+  const invoices = await svc.listInvoices(req.user.workspaceId, { limit: req.query.limit });
+  res.json({ success: true, invoices });
+});
+
+const setInvoiceStatus = catchAsync(async (req, res) => {
+  const invoice = await svc.setInvoiceStatus(req.user.workspaceId, req.params.invoiceId, req.body?.status);
+  res.json({ success: true, invoice });
+});
+
+module.exports = { sendInvoice, listInvoices, setInvoiceStatus };
