@@ -138,76 +138,141 @@ const getBusinessReport = async (workspaceId, days) => {
   return { days: d, since, contracts, invoices, money };
 };
 
-const fmtDate = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "");
+// Excel labels in the user's language (the app is English | French).
+const LABELS = {
+  en: {
+    businessTitle: "Iris Monde business report", moneyTitle: "Iris Monde money management report",
+    period: "Period", allTime: "All time", lastDays: (n, from) => `Last ${n} days (from ${from})`,
+    contracts: "Contracts", invoices: "Invoices", money: "Money management (funding requests)",
+    sent: "Sent", signed: "Signed", waitingSignature: "Waiting for signature", cancelled: "Cancelled",
+    signedRate: "Signed rate %", avgDays: "Average days to sign",
+    paid: "Paid", unpaid: "Unpaid", currency: "Currency", invoiced: "Invoiced", outstanding: "Outstanding",
+    requests: "Requests", waitingReview: "Waiting for review", approved: "Approved", rejected: "Rejected",
+    donorsContacted: "Donors contacted", interestedReplies: "Interested replies", requested: "Requested",
+    title: "Title", recipient: "Recipient", email: "Email", status: "Status",
+    invoiceNo: "Invoice #", client: "Client", sentTo: "Sent to", amount: "Amount",
+    request: "Request", submitted: "Submitted", decided: "Decided", interested: "Interested", moreInfo: "More info", declined: "Declined",
+    sheetSummary: "Summary", sheetContracts: "Contracts", sheetInvoices: "Invoices", sheetMoney: "Money management",
+  },
+  fr: {
+    businessTitle: "Rapport d'activité Iris Monde", moneyTitle: "Rapport de gestion budgétaire Iris Monde",
+    period: "Période", allTime: "Depuis le début", lastDays: (n, from) => `${n} derniers jours (depuis le ${from})`,
+    contracts: "Contrats", invoices: "Factures", money: "Gestion budgétaire (demandes de financement)",
+    sent: "Envoyés", signed: "Signés", waitingSignature: "En attente de signature", cancelled: "Annulés",
+    signedRate: "Taux de signature %", avgDays: "Délai moyen de signature (jours)",
+    paid: "Payées", unpaid: "Impayées", currency: "Devise", invoiced: "Facturé", outstanding: "Reste à payer",
+    requests: "Demandes", waitingReview: "En attente d'examen", approved: "Approuvées", rejected: "Refusées",
+    donorsContacted: "Donateurs contactés", interestedReplies: "Réponses intéressées", requested: "Demandé",
+    title: "Titre", recipient: "Destinataire", email: "E-mail", status: "Statut",
+    invoiceNo: "N° de facture", client: "Client", sentTo: "Envoyée à", amount: "Montant",
+    request: "Demande", submitted: "Soumise", decided: "Décision", interested: "Intéressés", moreInfo: "Plus d'infos", declined: "Refus",
+    sheetSummary: "Résumé", sheetContracts: "Contrats", sheetInvoices: "Factures", sheetMoney: "Gestion budgétaire",
+  },
+};
 
-/** One Excel file: a summary sheet and one sheet per report. */
-const buildBusinessReportXlsx = (report, companyName = "", section = "all") => {
+// Status words people read, never the stored codes.
+const STATUS_TEXT = {
+  en: {
+    contract: { pending: "Waiting for signature", signed: "Signed", cancelled: "Cancelled" },
+    invoice: { sent: "Unpaid", paid: "Paid" },
+    request: { submitted: "Waiting for review", approved: "Approved", rejected: "Rejected" },
+  },
+  fr: {
+    contract: { pending: "En attente de signature", signed: "Signé", cancelled: "Annulé" },
+    invoice: { sent: "Impayée", paid: "Payée" },
+    request: { submitted: "En attente d'examen", approved: "Approuvée", rejected: "Refusée" },
+  },
+};
+
+/** A valid IANA time zone such as "Australia/Sydney", or UTC. */
+const safeTimeZone = (tz) => {
+  if (typeof tz !== "string" || tz.length > 64) return "UTC";
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: tz });
+    return tz;
+  } catch {
+    return "UTC";
+  }
+};
+
+/** YYYY-MM-DD as the calendar date in that time zone, so Excel matches the screen. */
+const dateIn = (tz) => {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+  return (d) => (d ? f.format(new Date(d)) : "");
+};
+
+/** A sheet that keeps its column headings even when there are no rows yet. */
+const tableSheet = (headers, rows) => XLSX.utils.aoa_to_sheet([headers, ...rows]);
+
+const buildBusinessReportXlsx = (report, companyName = "", section = "all", { lang = "en", tz = "UTC" } = {}) => {
+  const L = LABELS[lang] || LABELS.en;
+  const S = STATUS_TEXT[lang] || STATUS_TEXT.en;
+  const fmtDate = dateIn(safeTimeZone(tz));
   const wb = XLSX.utils.book_new();
   const { contracts, invoices, money } = report;
   const moneyOnly = section === "money";
   const header = [
-    [moneyOnly ? "Iris Monde money management report" : "Iris Monde business report", companyName],
-    ["Period", report.days === "all" ? "All time" : `Last ${report.days} days (from ${fmtDate(report.since)})`],
+    [moneyOnly ? L.moneyTitle : L.businessTitle, companyName],
+    [L.period, report.days === "all" ? L.allTime : L.lastDays(report.days, fmtDate(report.since))],
     [],
   ];
   const contractSummary = [
-    ["Contracts"],
-    ["Sent", contracts.summary.total],
-    ["Signed", contracts.summary.signed],
-    ["Waiting for signature", contracts.summary.pending],
-    ["Cancelled", contracts.summary.cancelled],
-    ["Signed rate %", contracts.summary.signedRate],
-    ["Average days to sign", contracts.summary.avgDaysToSign ?? ""],
+    [L.contracts],
+    [L.sent, contracts.summary.total],
+    [L.signed, contracts.summary.signed],
+    [L.waitingSignature, contracts.summary.pending],
+    [L.cancelled, contracts.summary.cancelled],
+    [L.signedRate, contracts.summary.signedRate],
+    [L.avgDays, contracts.summary.avgDaysToSign ?? ""],
     [],
   ];
   const invoiceSummary = [
-    ["Invoices"],
-    ["Sent", invoices.summary.total],
-    ["Paid", invoices.summary.paid],
-    ["Unpaid", invoices.summary.unpaid],
-    ["Currency", "Invoiced", "Paid", "Outstanding"],
+    [L.invoices],
+    [L.sent, invoices.summary.total],
+    [L.paid, invoices.summary.paid],
+    [L.unpaid, invoices.summary.unpaid],
+    [L.currency, L.invoiced, L.paid, L.outstanding],
     ...invoices.summary.byCurrency.map((c) => [c.currency, c.invoiced, c.paid, c.outstanding]),
     [],
   ];
   const moneySummary = [
-    ["Money management (funding requests)"],
-    ["Requests", money.summary.total],
-    ["Waiting for review", money.summary.submitted],
-    ["Approved", money.summary.approved],
-    ["Rejected", money.summary.rejected],
-    ["Donors contacted", money.summary.donorsContacted],
-    ["Interested replies", money.summary.interested],
-    ["Currency", "Requested", "Approved"],
+    [L.money],
+    [L.requests, money.summary.total],
+    [L.waitingReview, money.summary.submitted],
+    [L.approved, money.summary.approved],
+    [L.rejected, money.summary.rejected],
+    [L.donorsContacted, money.summary.donorsContacted],
+    [L.interestedReplies, money.summary.interested],
+    [L.currency, L.requested, L.approved],
     ...money.summary.byCurrency.map((c) => [c.currency, c.requested, c.approved]),
   ];
   const summary = moneyOnly ? [...header, ...moneySummary] : [...header, ...contractSummary, ...invoiceSummary, ...moneySummary];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), "Summary");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), L.sheetSummary);
   if (!moneyOnly) XLSX.utils.book_append_sheet(
     wb,
-    XLSX.utils.json_to_sheet(contracts.rows.map((r) => ({
-      Title: r.title, Recipient: r.recipientName, Email: r.recipientEmail, Status: r.status,
-      Sent: fmtDate(r.sentAt), Signed: fmtDate(r.signedAt),
-    }))),
-    "Contracts"
+    tableSheet(
+      [L.title, L.recipient, L.email, L.status, L.sent, L.signed],
+      contracts.rows.map((r) => [r.title, r.recipientName, r.recipientEmail, S.contract[r.status] || r.status, fmtDate(r.sentAt), fmtDate(r.signedAt)])
+    ),
+    L.sheetContracts
   );
   if (!moneyOnly) XLSX.utils.book_append_sheet(
     wb,
-    XLSX.utils.json_to_sheet(invoices.rows.map((r) => ({
-      "Invoice #": r.invoiceNumber, Client: r.clientName, "Sent to": r.sentTo, Currency: r.currency,
-      Amount: r.totalAmount, Status: r.status, Sent: fmtDate(r.sentAt), Paid: fmtDate(r.paidAt),
-    }))),
-    "Invoices"
+    tableSheet(
+      [L.invoiceNo, L.client, L.sentTo, L.currency, L.amount, L.status, L.sent, L.paid],
+      invoices.rows.map((r) => [r.invoiceNumber, r.clientName, r.sentTo, r.currency, r.totalAmount, S.invoice[r.status] || r.status, fmtDate(r.sentAt), fmtDate(r.paidAt)])
+    ),
+    L.sheetInvoices
   );
   XLSX.utils.book_append_sheet(
     wb,
-    XLSX.utils.json_to_sheet(money.rows.map((r) => ({
-      Request: r.title, Amount: r.amount, Currency: r.currency, Status: r.status,
-      Submitted: fmtDate(r.submittedAt), Decided: fmtDate(r.decidedAt),
-      "Donors contacted": r.donorsContacted, Interested: r.interested, "More info": r.moreInfo, Declined: r.declined,
-    }))),
-    "Money management"
+    tableSheet(
+      [L.request, L.amount, L.currency, L.status, L.submitted, L.decided, L.donorsContacted, L.interested, L.moreInfo, L.declined],
+      money.rows.map((r) => [r.title, r.amount, r.currency, S.request[r.status] || r.status, fmtDate(r.submittedAt), fmtDate(r.decidedAt), r.donorsContacted, r.interested, r.moreInfo, r.declined])
+    ),
+    L.sheetMoney
   );
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
 };
 
-module.exports = { getBusinessReport, buildBusinessReportXlsx, windowStart };
+module.exports = { getBusinessReport, buildBusinessReportXlsx, windowStart, safeTimeZone, dateIn };

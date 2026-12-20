@@ -126,6 +126,30 @@ test("the Excel file has a sheet per report, and Budget management gets the mone
   assert.deepEqual(money.SheetNames, ["Summary", "Money management"]);
 });
 
+test("the Excel file speaks the user's language, shows plain statuses and their own calendar date", async () => {
+  const rep = await reportSvc.getBusinessReport(wsA, 30);
+  const en = XLSX.read(reportSvc.buildBusinessReportXlsx(rep, "Senegal Fish Co"));
+  const enStatuses = XLSX.utils.sheet_to_json(en.Sheets.Invoices).map((r) => r.Status);
+  assert.ok(enStatuses.every((s) => s === "Paid" || s === "Unpaid"), enStatuses.join());
+
+  const fr = XLSX.read(reportSvc.buildBusinessReportXlsx(rep, "Senegal Fish Co", "all", { lang: "fr" }));
+  assert.deepEqual(fr.SheetNames, ["Résumé", "Contrats", "Factures", "Gestion budgétaire"]);
+  const frRow = XLSX.utils.sheet_to_json(fr.Sheets.Factures)[0];
+  assert.ok(["Payée", "Impayée"].includes(frRow.Statut));
+
+  // 23:30 UTC on 20 Dec is already 21 Dec in Sydney.
+  const late = new Date("2026-12-20T23:30:00Z");
+  assert.equal(reportSvc.dateIn("Australia/Sydney")(late), "2026-12-21");
+  assert.equal(reportSvc.dateIn("UTC")(late), "2026-12-20");
+  assert.equal(reportSvc.safeTimeZone("Not/AZone"), "UTC");
+  assert.equal(reportSvc.safeTimeZone({ $ne: 1 }), "UTC");
+
+  // A workspace with nothing yet still gets the column headings.
+  const empty = await reportSvc.getBusinessReport(new mongoose.Types.ObjectId(), 30);
+  const blank = XLSX.read(reportSvc.buildBusinessReportXlsx(empty, "New Co"));
+  assert.equal(XLSX.utils.sheet_to_json(blank.Sheets.Invoices, { header: 1 })[0][0], "Invoice #");
+});
+
 test("an odd period falls back to 30 days", () => {
   assert.equal(reportSvc.windowStart("abc").days, 30);
   assert.equal(reportSvc.windowStart(-5).days, 30);
