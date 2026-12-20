@@ -41,7 +41,8 @@ test("buildIrisReportingSummary computes status and evidence metrics", () => {
   assert.equal(summary.inProgress, 1);
   assert.equal(summary.blocked, 1);
   assert.equal(summary.evidenceCount, 4);
-  assert.equal(summary.overdueCount, 1);
+  // The only past-due record is completed, and finished work is never late.
+  assert.equal(summary.overdueCount, 0);
   assert.equal(summary.complianceScore, 67);
   assert.equal(summary.nextDue, dueSoon);
 });

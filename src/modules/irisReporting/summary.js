@@ -19,7 +19,8 @@ const buildIrisReportingSummary = (records = []) => {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const overdueCount = records.filter((record) => {
-    if (!record.dueDate) return false;
+    // Finished work is never late, whatever its due date was.
+    if (!record.dueDate || record.status === "completed") return false;
     const dueDate = new Date(record.dueDate);
     dueDate.setHours(0, 0, 0, 0);
     return dueDate < today;

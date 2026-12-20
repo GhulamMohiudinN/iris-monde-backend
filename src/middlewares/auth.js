@@ -23,6 +23,9 @@ async function verifyJwtToken(payload) {
 const isOrphaned = (user, workspace) =>
   !!user?.workspaceId && user.userType !== 'owner' && !workspace;
 
+const isSignedBeforePasswordChange = (user, decoded) =>
+  !!user?.passwordChangedAt && Number(decoded?.iat) * 1000 < new Date(user.passwordChangedAt).getTime();
+
 const auth = () => async (req, res, next) => {
   try {
     const bearer = req?.headers?.authorization;
@@ -39,6 +42,10 @@ const auth = () => async (req, res, next) => {
     if (!decodedUser) {
       return next(new ApiError(httpStatus.BAD_REQUEST, 'Token not verified'));
     }
+    // A refresh token only renews a session; it is not a key to the API.
+    if (decodedUser.typ === 'refresh') {
+      return next(new ApiError(httpStatus.UNAUTHORIZED, 'Token expired or invalid'));
+    }
 
     // 401, not 400: the app signs people out only on 401. Answering a deleted
     // account with 400 left any browser or installed app that was already
@@ -51,6 +58,12 @@ const auth = () => async (req, res, next) => {
     let workspace = null;
     if (user.workspaceId && mongoose.Types.ObjectId.isValid(user.workspaceId)) {
       workspace = await Workspace.findById(user.workspaceId);
+    }
+
+    // Changing or resetting the password signs out every other session, so a
+    // leaked or shared login stops working the moment the password changes.
+    if (isSignedBeforePasswordChange(user, decodedUser)) {
+      return next(new ApiError(httpStatus.UNAUTHORIZED, 'Your password was changed. Please sign in again.'));
     }
 
     // An account whose workspace has been deleted is a leftover, not a user.
@@ -222,6 +235,7 @@ const requireRole = (...roles) => async (req, res, next) => {
 };
 
 module.exports = auth;
+module.exports.isSignedBeforePasswordChange = isSignedBeforePasswordChange;
 module.exports.isSuperAdmin = isSuperAdmin;
 module.exports.effectiveRole = effectiveRole;
 module.exports.requireRole = requireRole;

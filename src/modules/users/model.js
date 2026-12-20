@@ -28,6 +28,7 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    passwordChangedAt: { type: Date, default: null },
     resetToken: { type: String, default: "" },
 
     resetTokenExpiry: { type: Date, default: null },
@@ -110,6 +111,10 @@ const userSchema = new mongoose.Schema(
 userSchema.pre('save', async function (next) {
   if (this.isModified('password')) {
     this.password = await bcrypt.hash(this.password, 8);
+    // Sessions signed before this moment stop working (see middlewares/auth).
+    // A second back, because a token's issue time is in whole seconds and the
+    // session handed out right after this save must stay valid.
+    if (!this.isNew) this.passwordChangedAt = new Date(Date.now() - 1000);
   }
   next();
 });

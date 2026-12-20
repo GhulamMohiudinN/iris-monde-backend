@@ -10,6 +10,7 @@ router
     .post('/verify-email/:token', userController.verifyEmail)
     .post('/accept-invitation', userController.acceptInvitation)
     .post('/signin', userController.signIn)
+    .post('/refresh-token', userController.refreshToken)
     .post('/forgot-password', userController.forgotPassword)
     .post('/reset-password/:token', userController.resetPassword)
     .post('/invite-team-members', auth(), isSuperAdmin(), userController.inviteTeamMember)

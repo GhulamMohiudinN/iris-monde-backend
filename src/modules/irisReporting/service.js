@@ -62,6 +62,11 @@ const getOverview = async ({ workspaceId }) => {
   // insertMany skips the pre-save hook, so approvalStatus has to be derived
   // here — otherwise every seeded obligation stores "not_required" and the
   // Approvals tab reads empty on a brand-new workspace.
+  // The examples keep their spacing but start a month from today, so a new
+  // workspace does not open on a page of obligations already overdue.
+  const exampleDates = defaultRequirements.map((item) => Date.parse(item.dueDate)).filter(Number.isFinite);
+  const firstExample = exampleDates.length ? Math.min(...exampleDates) : Date.now();
+  const shiftBy = Date.now() + 30 * 24 * 60 * 60 * 1000 - firstExample;
   const seeded = await IrisReportingRequirement.insertMany(
     defaultRequirements.map((item) => {
       const approvalSteps = (item.approvalSteps || []).map((step) => ({
@@ -72,7 +77,9 @@ const getOverview = async ({ workspaceId }) => {
       return {
         workspaceId,
         ...item,
-        dueDate: normalizeDueDate(item.dueDate),
+        dueDate: normalizeDueDate(Number.isFinite(Date.parse(item.dueDate))
+          ? new Date(Date.parse(item.dueDate) + shiftBy).toISOString().slice(0, 10)
+          : item.dueDate),
         approvalSteps,
         approvalStatus: deriveApprovalStatus({
           approvalRequired: item.approvalRequired,

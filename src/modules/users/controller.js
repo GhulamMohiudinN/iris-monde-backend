@@ -216,10 +216,20 @@ const changePassword = catchAsync(async (req, res) => {
     data: { userId: req.user._id },
   });
 
+  // Every other session is now signed out; this one carries on with new keys.
+  const fresh = await userService.getUserById(req.user._id);
+  const session = await userService.buildAuthResponse(fresh);
   return res.send({
     success: true,
     message: "Password changed successfully.",
+    token: session.token,
+    refreshToken: session.refreshToken,
   });
+});
+
+const refreshToken = catchAsync(async (req, res) => {
+  const session = await userService.refreshSession(req.body?.refreshToken);
+  return res.send({ success: true, ...session });
 });
 
 /**
@@ -451,5 +461,6 @@ module.exports = {
   updateTeamMember,
   acceptInvitation,
   changePassword,
+  refreshToken,
   getMyProfile,
 };

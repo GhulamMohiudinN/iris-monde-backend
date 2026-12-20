@@ -9,6 +9,16 @@ const config = require("./src/config/config");
 
 const app = express();
 
+// API answers are private and change all the time. Without this the browser
+// revalidated them with an ETag and got "304 Not Modified" back, which the app
+// treated as a failed request, and copies of private data stayed in the
+// browser cache of shared computers.
+app.set("etag", false);
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+
 // Vercel puts a proxy in front of us — without this, every request looks like
 // it comes from the same proxy IP and per-IP rate limiting would throttle all
 // users as one. A number (not `true`) also keeps express-rate-limit happy.

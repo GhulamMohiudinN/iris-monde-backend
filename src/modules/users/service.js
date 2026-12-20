@@ -36,7 +36,7 @@ async function generateToken(payload) {
 }
 
 async function generateRefreshToken(payload) {
-    const token = jwt.sign(payload, config.secrets.jwtSecretKey, {
+    const token = jwt.sign({ ...payload, typ: 'refresh' }, config.secrets.jwtSecretKey, {
         expiresIn: config.secrets.jwtRefreshExp,
     });
     return token;
@@ -187,6 +187,29 @@ const buildAuthResponse = async (user) => {
         tokenExpiresAt: new Date(tokenPayload.exp * 1000),
         refreshTokenExpiresAt: new Date(refreshPayload.exp * 1000),
     };
+};
+
+/**
+ * Swap a refresh token for a new session. Only a token marked as a refresh
+ * token is accepted, and only while its account still exists, still has its
+ * workspace and has not changed its password since the token was issued.
+ */
+const refreshSession = async (refreshToken) => {
+    const { isOrphaned, isSignedBeforePasswordChange } = require('../../middlewares/auth');
+    const expired = () => new ApiError(httpStatus.UNAUTHORIZED, 'Token expired or invalid');
+    let decoded;
+    try {
+        decoded = jwt.verify(String(refreshToken || ''), config.secrets.jwtSecretKey);
+    } catch {
+        throw expired();
+    }
+    if (decoded?.typ !== 'refresh' || !mongoose.Types.ObjectId.isValid(decoded.userId)) throw expired();
+    const user = await User.findById(decoded.userId);
+    if (!user || isSignedBeforePasswordChange(user, decoded)) throw expired();
+    const { Workspace } = require('../../models');
+    const workspace = user.workspaceId ? await Workspace.findById(user.workspaceId) : null;
+    if (isOrphaned(user, workspace)) throw expired();
+    return { ...(await buildAuthResponse(user)), workspace };
 };
 
 const getUserById = async (id) => {
@@ -628,6 +651,7 @@ module.exports = {
     resetPasswordByToken,
     getUsersByWorkspaceId,
     buildAuthResponse,
+    refreshSession,
     deleteUserById,
     inviteTeamMember,
     updateTeamMemberBySuperAdmin,
