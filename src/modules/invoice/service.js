@@ -2,6 +2,8 @@ const nodemailer = require("nodemailer");
 const httpStatus = require("http-status");
 const ApiError   = require("../../utils/ApiError");
 const config     = require("../../config/config");
+const mongoose   = require("mongoose");
+const { Invoice, INVOICE_STATUS } = require("./model");
 
 const transport = nodemailer.createTransport(config.email.smtp);
 
@@ -132,7 +134,58 @@ const sendInvoice = async ({ to, invoice, actor }) => {
     html,
   });
 
-  return { sentTo: to, invoiceNumber: invoice.invoiceNumber, sentBy: actor?.name || actor?.email || "Unknown" };
+  // Kept for the Invoice report. The email has already gone, so a failure to
+  // record it must not turn a sent invoice into an error for the sender.
+  let record = null;
+  try {
+    record = await Invoice.create({
+      workspaceId: actor?.workspaceId,
+      invoiceNumber: String(invoice.invoiceNumber).slice(0, 100),
+      clientName: String(invoice.client?.name || "").slice(0, 200),
+      sentTo: String(to).slice(0, 200),
+      issueDate: String(invoice.issueDate || "").slice(0, 40),
+      servicePeriod: String(invoice.servicePeriod || "").slice(0, 100),
+      paymentTerms: String(invoice.paymentTerms || "").slice(0, 300),
+      currency: String(invoice.currency || "").slice(0, 10),
+      totalAmount: toAmount(invoice.totalAmount),
+      items: (Array.isArray(invoice.items) ? invoice.items : []).slice(0, 100).map((item) => ({
+        description: String(item?.description || "").slice(0, 300),
+        period: String(item?.period || "").slice(0, 100),
+        amount: toAmount(item?.amount),
+      })),
+      sentBy: actor?._id,
+      sentByName: actor?.name || actor?.email || "",
+    });
+  } catch (err) {
+    console.error("[invoice] sent but not recorded:", err.message);
+  }
+
+  return {
+    sentTo: to,
+    invoiceNumber: invoice.invoiceNumber,
+    sentBy: actor?.name || actor?.email || "Unknown",
+    invoiceId: record?._id || null,
+  };
 };
 
-module.exports = { sendInvoice, buildInvoiceHtml };
+const toAmount = (value) => {
+  const n = Number.parseFloat(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+};
+
+const listInvoices = async (workspaceId, { limit = 200 } = {}) =>
+  Invoice.find({ workspaceId }).sort({ createdAt: -1 }).limit(Math.min(Number(limit) || 200, 500)).lean();
+
+const setInvoiceStatus = async (workspaceId, invoiceId, status) => {
+  if (!INVOICE_STATUS.includes(status)) throw new ApiError(httpStatus.BAD_REQUEST, "Status must be sent or paid.");
+  if (!mongoose.Types.ObjectId.isValid(invoiceId)) throw new ApiError(httpStatus.NOT_FOUND, "Invoice not found.");
+  const invoice = await Invoice.findOneAndUpdate(
+    { _id: invoiceId, workspaceId },
+    { $set: { status, paidAt: status === "paid" ? new Date() : null } },
+    { new: true }
+  ).lean();
+  if (!invoice) throw new ApiError(httpStatus.NOT_FOUND, "Invoice not found.");
+  return invoice;
+};
+
+module.exports = { sendInvoice, buildInvoiceHtml, listInvoices, setInvoiceStatus };

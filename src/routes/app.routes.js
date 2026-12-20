@@ -14,6 +14,7 @@ const contract = require("../modules/contract/route");
 const platform = require("../modules/platform/route");
 const notification = require("../modules/notification/route");
 const budget = require("../modules/budget/route");
+const businessReport = require("../modules/businessReport/route");
 
 module.exports = (app) => {
   const apiV1Router = express.Router();
@@ -32,6 +33,7 @@ module.exports = (app) => {
   apiV1Router.use("/platform", platform);
   apiV1Router.use("/notifications", notification);
   apiV1Router.use("/budget", budget);
+  apiV1Router.use("/business-reports", businessReport);
 
   app.use("/api/v1", apiV1Router);
 };
