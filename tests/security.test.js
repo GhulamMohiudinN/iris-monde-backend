@@ -34,6 +34,14 @@ test.before(async () => {
 
 test.after(() => server?.close());
 
+// ─── Not signed in ───────────────────────────────────────────────────────────
+test("protected areas answer 401 to a visitor who is not signed in", async () => {
+  for (const path of ["/api/v1/platform/companies", "/api/v1/business-reports", "/api/v1/invoices"]) {
+    const res = await fetch(`${BASE}${path}`);
+    assert.equal(res.status, 401, `${path} should refuse with 401`);
+  }
+});
+
 // ─── Security headers ────────────────────────────────────────────────────────
 test("helmet sets hardening headers and hides the server stack", async () => {
   const res = await fetch(`${BASE}/`);

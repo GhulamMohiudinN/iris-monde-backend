@@ -30,7 +30,7 @@ const auth = () => async (req, res, next) => {
   try {
     const bearer = req?.headers?.authorization;
     if (!bearer) {
-      return next(new ApiError(httpStatus.BAD_REQUEST, 'Authorization header is required'));
+      return next(new ApiError(httpStatus.UNAUTHORIZED, 'Authorization header is required'));
     }
 
     const token = bearer.split(' ')[1] || '';
