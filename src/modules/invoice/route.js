@@ -5,11 +5,6 @@ const ctrl    = require("./controller");
 
 const router = express.Router();
 
-const guard = [auth(), isSuperAdmin()];
-
-router
-  .post("/send", ...guard, ctrl.sendInvoice)
-  .get("/", ...guard, ctrl.listInvoices)
-  .patch("/:invoiceId/status", ...guard, ctrl.setInvoiceStatus);
+router.post("/send", auth(), isSuperAdmin(), ctrl.sendInvoice);
 
 module.exports = router;

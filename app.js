@@ -63,7 +63,6 @@ const isAllowedOrigin = (origin) => {
 const corsOptions = {
   origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
   credentials: true,
-  exposedHeaders: ["Content-Disposition"], // lets downloads keep their file name
 };
 
 app.use(cors(corsOptions));
