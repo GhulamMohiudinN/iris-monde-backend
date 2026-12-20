@@ -99,6 +99,7 @@ test("an operator creates a company and its administrator is invited, not activa
 
   assert.equal(sentEmails.length, before + 1, "exactly one invitation should be sent");
   assert.equal(sentEmails.at(-1).to, "jane@acme.test");
+  assert.equal(sentEmails.at(-1).adminName, "Reseaux Access", "clients are invited by the company, not the operator's own name");
 });
 
 test("the invitation lasts long enough to be useful", async () => {

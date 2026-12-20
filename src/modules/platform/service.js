@@ -12,6 +12,7 @@ const MINUTE = 60 * 1000;
 // often onboarded ahead of a kick-off call, so a short window would strand
 // them exactly as the ten-minute team invites used to.
 const INVITATION_WINDOW_MINUTES = 7 * 24 * 60;
+const INVITED_BY = 'Reseaux Access';
 
 /** Case-insensitive exact match on a company name, safe for names like "A+B (SA)". */
 const escapeRegex = (text) => String(text).replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
@@ -27,7 +28,9 @@ const sendAdminInvitation = async ({ owner, admin, workspace }) => {
   try {
     await emailService.sendAddMemberInvitation({
       to: admin.email,
-      adminName: owner?.name || 'Reseaux Access',
+      // Clients know the company, not the person running the console, so the
+      // email reads "Reseaux Access has invited you", never an operator's name.
+      adminName: INVITED_BY,
       workspaceName: workspace.companyName || workspace.userName,
       token: admin.resetToken,
     });
