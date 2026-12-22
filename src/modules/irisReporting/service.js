@@ -9,6 +9,8 @@ const { logActivity } = require("../activityLog/service");
 const { ACTIVITY_ACTIONS } = require("../activityLog/model");
 const { sendEmail } = require("../../services/email.service");
 const notificationService = require("../notification/service");
+const { Workspace } = require("../../models");
+const jurisdiction = require("./jurisdiction");
 
 const REMINDER_WINDOW_DAYS = 3;
 
@@ -49,14 +51,88 @@ const serializeRequirement = (item) => ({
   approvedAt: item.approvedAt ? new Date(item.approvedAt).toISOString() : null,
 });
 
+// ─── Company location ────────────────────────────────────────────────────────
+const getLocations = async (workspaceId) => {
+  if (!workspaceId) return [];
+  const ws = await Workspace.findById(workspaceId, { complianceLocations: 1 }).lean();
+  return ws?.complianceLocations || [];
+};
+
+/** Hidden obligations, trimmed to what the "not applicable" list needs. */
+const briefHidden = (item) => ({
+  _id: item._id,
+  title: item.title,
+  source: item.source,
+  legislationRef: item.legislationRef,
+  status: item.status,
+  jurisdiction: item.jurisdiction,
+  applicability: item.applicability,
+  hiddenReason: item.hiddenReason,
+});
+
+/**
+ * Everything the page shows: only obligations that apply to the company's
+ * location (or that a user chose to include), with the summary, counters and
+ * approvals worked out from those alone.
+ */
+const buildOverview = (records, locations) => {
+  const { shown, hidden } = jurisdiction.partition(records.map(serializeRequirement), locations);
+  return {
+    requirements: shown,
+    summary: buildIrisReportingSummary(shown),
+    hidden: hidden.map(briefHidden),
+    location: { locations, configured: locations.length > 0 },
+  };
+};
+
+const getLocation = async ({ workspaceId }) => {
+  const locations = await getLocations(workspaceId);
+  return {
+    locations,
+    configured: locations.length > 0,
+    countries: jurisdiction.COUNTRIES,
+    states: jurisdiction.STATES_BY_COUNTRY,
+  };
+};
+
+const setLocation = async ({ workspaceId, locations: raw, actor }) => {
+  let locations;
+  try {
+    locations = jurisdiction.normalizeLocations(raw);
+  } catch (err) {
+    throw new ApiError(httpStatus.BAD_REQUEST, err.message);
+  }
+  const ws = await Workspace.findByIdAndUpdate(
+    workspaceId,
+    { $set: { complianceLocations: locations } },
+    { new: true, projection: { complianceLocations: 1 } }
+  ).lean();
+  if (!ws) throw new ApiError(httpStatus.NOT_FOUND, "Workspace not found");
+
+  const where = locations.length
+    ? locations.map((l) => (l.states.length ? `${l.country} (${l.states.join(", ")})` : l.country)).join("; ")
+    : "all locations";
+  await logActivity({
+    workspaceId,
+    actor,
+    action: ACTIVITY_ACTIONS.UPDATE_IRIS_REQUIREMENT,
+    entityType: "iris_requirement",
+    entityId: null,
+    message: `${actor?.name || actor?.email || "Someone"} set the IRIS obligations location to ${where}`,
+    data: { locations },
+  });
+
+  return getLocation({ workspaceId });
+};
+
 // ─── Overview ─────────────────────────────────────────────────────────────────
 const getOverview = async ({ workspaceId }) => {
-  const existing = await IrisReportingRequirement.find({ workspaceId }).lean();
+  const [existing, locations] = await Promise.all([
+    IrisReportingRequirement.find({ workspaceId }).lean(),
+    getLocations(workspaceId),
+  ]);
 
-  if (existing.length) {
-    const requirements = existing.map(serializeRequirement);
-    return { requirements, summary: buildIrisReportingSummary(requirements) };
-  }
+  if (existing.length) return buildOverview(existing, locations);
 
   // Seed default data on first load.
   // insertMany skips the pre-save hook, so approvalStatus has to be derived
@@ -89,8 +165,7 @@ const getOverview = async ({ workspaceId }) => {
     })
   );
 
-  const requirements = seeded.map((item) => serializeRequirement(item.toObject()));
-  return { requirements, summary: buildIrisReportingSummary(requirements) };
+  return buildOverview(seeded.map((item) => item.toObject()), locations);
 };
 
 // ─── Report Pack ──────────────────────────────────────────────────────────────
@@ -211,6 +286,12 @@ const updateRequirement = async ({ workspaceId, requirementId, payload, actor })
     const changed = (nextDueDate?.getTime() || null) !== (req.dueDate?.getTime() || null);
     req.dueDate = nextDueDate;
     if (changed) req.reminderSentAt = null;
+  }
+  if (payload.applicability !== undefined) {
+    if (!jurisdiction.APPLICABILITY.includes(payload.applicability)) {
+      throw new ApiError(httpStatus.BAD_REQUEST, "Applicability must be auto, include or exclude");
+    }
+    req.applicability = payload.applicability;
   }
   if (payload.approvalRequired !== undefined) req.approvalRequired = Boolean(payload.approvalRequired);
   if (payload.evidenceRequired !== undefined) req.evidenceRequired = Array.isArray(payload.evidenceRequired) ? payload.evidenceRequired.filter(Boolean) : [];
@@ -491,6 +572,15 @@ const validateOnly = async ({ workspaceId, requirementId, payload }) => {
 // environments that haven't run the seed script yet.
 const { LegislationLibrary } = require("./legislationLibraryModel");
 
+/** The library, each entry tagged with its jurisdiction and whether it applies here. */
+const getLegislationLibraryFor = async ({ workspaceId }) => {
+  const [library, locations] = await Promise.all([getLegislationLibrary(), getLocations(workspaceId)]);
+  return library.map((item) => {
+    const code = jurisdiction.jurisdictionOf(item);
+    return { ...item, jurisdiction: code, applies: jurisdiction.appliesTo(code, locations) };
+  });
+};
+
 const getLegislationLibrary = async () => {
   try {
     const docs = await LegislationLibrary.find({ archived: false })
@@ -519,11 +609,13 @@ const getLegislationLibrary = async () => {
 // each one by hand. Safe to re-run — entries already present (matched by
 // legislationRef) are skipped, never duplicated.
 const bulkImportFromLibrary = async ({ workspaceId, refs, actor }) => {
-  const library = await getLegislationLibrary();
+  const library = await getLegislationLibraryFor({ workspaceId });
 
+  // "Import everything" brings in only what applies to the company's location;
+  // picking refs by hand imports exactly those.
   const source = Array.isArray(refs) && refs.length
     ? library.filter((item) => refs.includes(item.ref))
-    : library;
+    : library.filter((item) => item.applies);
 
   if (!source.length) {
     return { imported: 0, skipped: 0, total: 0 };
@@ -608,8 +700,17 @@ const sendDueDateReminders = async () => {
 
   let sent = 0;
   let failed = 0;
+  let skipped = 0;
+  const locationsByWorkspace = new Map();
 
   for (const item of due) {
+    // Nobody should be chased for an obligation that doesn't apply to them.
+    const wsKey = String(item.workspaceId);
+    if (!locationsByWorkspace.has(wsKey)) locationsByWorkspace.set(wsKey, await getLocations(item.workspaceId));
+    if (!jurisdiction.isShown(item.toObject(), locationsByWorkspace.get(wsKey))) {
+      skipped++;
+      continue;
+    }
     try {
       const overdue = item.dueDate < now;
       const dueStr = new Date(item.dueDate).toLocaleDateString("en-AU", { day: "2-digit", month: "short", year: "numeric" });
@@ -647,7 +748,7 @@ const sendDueDateReminders = async () => {
     }
   }
 
-  return { checked: due.length, sent, failed };
+  return { checked: due.length, sent, failed, skipped };
 };
 
 module.exports = {
@@ -664,6 +765,9 @@ module.exports = {
   deleteEvidenceFile,
   validateOnly,
   getLegislationLibrary,
+  getLegislationLibraryFor,
+  getLocation,
+  setLocation,
   bulkImportFromLibrary,
   sendDueDateReminders,
 };

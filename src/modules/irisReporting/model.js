@@ -100,6 +100,10 @@ const irisRequirementSchema = new mongoose.Schema(
 
     // Reporting period
     reportingPeriod: { type: String, default: "" }, // e.g. "FY2025-26"
+
+    // Whether it applies to this company — see jurisdiction.js. "auto" follows
+    // the company's location; "include"/"exclude" are the user's override.
+    applicability: { type: String, enum: ["auto", "include", "exclude"], default: "auto" },
   },
   { timestamps: true }
 );

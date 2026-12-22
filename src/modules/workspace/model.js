@@ -44,6 +44,16 @@ const WorkspaceSchema = new mongoose.Schema(
             swift:         { type: String, default: '' },
         },
 
+        // Where the company operates, for IRIS obligations (see
+        // irisReporting/jurisdiction.js). Empty = not set: show every obligation.
+        complianceLocations: {
+            type: [{
+                _id: false,
+                country: { type: String, trim: true, uppercase: true },
+                states: { type: [String], default: [] },
+            }],
+            default: [],
+        },
         notificationPreferences: {
             email: { type: Boolean, default: true },
             slack: { type: Boolean, default: false },

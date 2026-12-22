@@ -112,8 +112,18 @@ const deleteEvidenceFile = catchAsync(async (req, res) => {
 
 // ── Legislation Library ───────────────────────────────────────────────────────
 const getLegislationLibrary = catchAsync(async (req, res) => {
-  const library = await svc.getLegislationLibrary();
+  const library = await svc.getLegislationLibraryFor({ workspaceId: workspaceId(req) });
   res.status(httpStatus.OK).json({ success: true, library });
+});
+
+// ── Company location (which obligations apply) ────────────────────────────────
+const getLocation = catchAsync(async (req, res) => {
+  res.status(httpStatus.OK).json({ success: true, ...(await svc.getLocation({ workspaceId: workspaceId(req) })) });
+});
+
+const setLocation = catchAsync(async (req, res) => {
+  const result = await svc.setLocation({ workspaceId: workspaceId(req), locations: req.body?.locations, actor: req.user });
+  res.status(httpStatus.OK).json({ success: true, ...result });
 });
 
 // ── Validate (dry-run) ────────────────────────────────────────────────────────
@@ -150,6 +160,8 @@ module.exports = {
   addComment, deleteComment,
   uploadEvidenceFile, downloadEvidenceFile, deleteEvidenceFile,
   getLegislationLibrary,
+  getLocation,
+  setLocation,
   validateRequirement,
   bulkImportFromLibrary,
   sendDueDateReminders,

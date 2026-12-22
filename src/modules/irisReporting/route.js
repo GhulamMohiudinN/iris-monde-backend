@@ -46,6 +46,10 @@ router
   // Legislation library — pre-loaded FMA/SD/AASB references
   .get("/legislation-library", ...guard, ctrl.getLegislationLibrary)
 
+  // Where the company operates — decides which obligations apply
+  .get("/location", ...guard, ctrl.getLocation)
+  .put("/location", ...guard, ctrl.setLocation)
+
   // Obligation CRUD
   .post("/requirements",                      ...guard, ctrl.createRequirement)
   .patch("/requirements/:requirementId",      ...guard, ctrl.updateRequirement)
