@@ -116,6 +116,22 @@ const flattenObligation = (r) => ({
 // Returns preview data rather than an immediate download — the frontend shows
 // an editable table (xlsx) or a read-only preview (docx) before the user
 // actually downloads anything, via finalizeXlsx / the docx base64 included here.
+/**
+ * The preview is shown as HTML in the browser. Mammoth only writes plain
+ * markup, but a Word file's hyperlinks come through as written, so a link to
+ * "javascript:" would run code when clicked. Only web and mail links are kept,
+ * and any inline event handler is dropped.
+ */
+const safePreviewHtml = (html = "") => String(html)
+  .replace(/<\s*\/?\s*(script|iframe|object|embed|style|link|meta|base|form)\b[^>]*>/gi, "")
+  .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+  .replace(/\s(href|src)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi, (match, attr, _q, a, b, c) => {
+    const url = (a ?? b ?? c ?? "").trim();
+    if (/^(https?:|mailto:|#)/i.test(url)) return match;
+    if (attr.toLowerCase() === "src" && /^data:image\/(png|jpe?g|gif|webp);/i.test(url)) return match;
+    return "";
+  });
+
 const generateFromTemplate = async ({ workspaceId, templateId, obligationIds, companyName }) => {
   const template = await ReportTemplate.findOne({ _id: templateId, workspaceId });
   if (!template) throw new ApiError(httpStatus.NOT_FOUND, "Template not found");
@@ -138,7 +154,7 @@ const generateFromTemplate = async ({ workspaceId, templateId, obligationIds, co
     let previewHtml;
     try {
       const result = await mammoth.convertToHtml({ buffer: outputBuffer });
-      previewHtml = result.value;
+      previewHtml = safePreviewHtml(result.value);
     } catch (err) {
       console.warn("[ReportTemplate] mammoth preview conversion failed:", err.message);
       previewHtml = "<p><em>Preview unavailable — download to view.</em></p>";
@@ -241,6 +257,7 @@ function populateXlsx(templateBuffer, obligations, { companyName, generatedDate 
 
 module.exports = {
   uploadTemplate,
+  safePreviewHtml,
   listTemplates,
   deleteTemplate,
   generateFromTemplate,

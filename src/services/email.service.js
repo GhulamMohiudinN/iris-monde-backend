@@ -25,7 +25,7 @@ const renderActionEmail = ({ title, bodyText, buttonLabel, buttonUrl, footerNote
     .replace(/{{title}}/g, () => title)
     .replace(/{{bodyText}}/g, () => bodyText)
     .replace(/{{buttonLabel}}/g, () => buttonLabel)
-    .replace(/{{buttonUrl}}/g, () => buttonUrl)
+    .replace(/{{buttonUrl}}/g, () => escapeHtml(buttonUrl))
     .replace(/{{footerNote}}/g, () => footerNote)
     .replace(/{{year}}/g, new Date().getFullYear());
 };
@@ -116,10 +116,12 @@ const sendAddMemberInvitation = async ({
   const inviteUrl = `${config.Frontend_URL}/addMember?token=${token}`;
 
   html = html
-    .replace(/{{adminName}}/g, adminName)
-    .replace(/{{workspaceName}}/g, workspaceName)
-    .replace(/{{appName}}/g, appName)
-    .replace(/{{inviteUrl}}/g, inviteUrl)
+    // Names are typed by users: escaped so they can't add links or markup to
+    // the email, and passed as functions so a "$" is never read as a pattern.
+    .replace(/{{adminName}}/g, () => escapeHtml(adminName))
+    .replace(/{{workspaceName}}/g, () => escapeHtml(workspaceName))
+    .replace(/{{appName}}/g, () => escapeHtml(appName))
+    .replace(/{{inviteUrl}}/g, () => escapeHtml(inviteUrl))
     .replace(/{{logoUrl}}/g, logoUrl)
     .replace(/{{year}}/g, new Date().getFullYear());
 
@@ -135,7 +137,9 @@ const sendContractSignRequest = async ({ to, recipientName, title, ownerName, si
   const subject = `${ownerName || "Iris Monde"} sent you a contract to sign — ${title}`;
   const html = renderActionEmail({
     title: "You have a contract to sign",
-    bodyText: `Hi ${recipientName || "there"}, ${ownerName || "the sender"} has sent you "${title}" to review and sign. Click below to open it — no account or download required.`,
+    // Every name here is typed by a user, so it is escaped: otherwise a
+    // contract title could carry a fake link into the recipient's inbox.
+    bodyText: `Hi ${escapeHtml(recipientName || "there")}, ${escapeHtml(ownerName || "the sender")} has sent you "${escapeHtml(title)}" to review and sign. Click below to open it — no account or download required.`,
     buttonLabel: "Review & Sign",
     buttonUrl: signUrl,
     footerNote: "This link is unique to you. If you weren't expecting this, you can safely ignore this email.",
@@ -147,7 +151,8 @@ const sendContractSignedNotification = async ({ to, ownerName, title, signerName
   const subject = `Signed: ${title}`;
   const html = renderActionEmail({
     title: "Your contract has been signed",
-    bodyText: `Hi ${ownerName || "there"}, "${title}" was just signed by ${signerName}. You can view the signed copy in Iris Monde any time.`,
+    // The signer's name comes from a public page: escaped like the rest.
+    bodyText: `Hi ${escapeHtml(ownerName || "there")}, "${escapeHtml(title)}" was just signed by ${escapeHtml(signerName)}. You can view the signed copy in Iris Monde any time.`,
     buttonLabel: "View in Iris Monde",
     buttonUrl: contractsUrl,
     footerNote: "This is an automatic notification — no action is needed.",

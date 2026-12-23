@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "test": "node --test tests/app.test.js tests/security.test.js tests/irisReporting.test.js tests/businessRules.test.js tests/invoice.test.js tests/cloudinaryAsset.test.js tests/database.test.js tests/budgetMatching.test.js",
+    "test": "node --test tests/app.test.js tests/security.test.js tests/irisReporting.test.js tests/businessRules.test.js tests/invoice.test.js tests/cloudinaryAsset.test.js tests/database.test.js tests/budgetMatching.test.js tests/securityHardening.test.js",
     "test:isolation": "node --test tests/isolation.test.js tests/platformOnboarding.test.js tests/workspaceDeletion.test.js tests/loginSecurity.test.js tests/emailVerification.test.js tests/contractDocument.test.js tests/permissions.test.js tests/notifications.test.js tests/memberOffboarding.test.js tests/deletedAccount.test.js tests/removeAccount.test.js tests/signedCopy.test.js tests/changeAccountEmail.test.js tests/changeAccountName.test.js tests/budgetFlow.test.js tests/businessReport.test.js tests/irisLocation.test.js",
     "test:all": "node --test tests/",
     "import:legislation": "node scripts/importLegislationLibrary.js",
@@ -34,7 +34,7 @@
     "moment": "^2.30.1",
     "mongoose": "^7.8.7",
     "multer": "^2.2.0",
-    "nodemailer": "^7.0.11",
+    "nodemailer": "^11.1.0",
     "nodemon": "^3.1.11",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
@@ -45,5 +45,8 @@
   },
   "devDependencies": {
     "mongodb-memory-server": "^11.3.0"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }

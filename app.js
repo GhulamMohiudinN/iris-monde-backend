@@ -6,6 +6,7 @@ const { jwtStrategy } = require("./src/config/passport");
 const cors = require("cors");
 const registerRoutes = require("./src/routes/app.routes");
 const config = require("./src/config/config");
+const { stripOperators } = require("./src/middlewares/stripOperators");
 
 const app = express();
 
@@ -90,6 +91,25 @@ app.use("/api/v1/users/forgot-password", authLimiter);
 app.use("/api/v1/users/reset-password", authLimiter);
 app.use("/api/v1/budget/donor/signup", authLimiter);
 
+// Links that carry a secret token (invitations, email confirmation, session
+// renewal, contract signing) are not guessable, but they are public, so they
+// get a ceiling too: it stops anyone hammering them, and real users never get
+// near it.
+const tokenLinkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 100,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    isSuccess: false,
+    message: "Too many attempts. Please wait a few minutes and try again.",
+  },
+});
+app.use("/api/v1/users/accept-invitation", tokenLinkLimiter);
+app.use("/api/v1/users/verify-email", tokenLinkLimiter);
+app.use("/api/v1/users/refresh-token", tokenLinkLimiter);
+app.use("/api/v1/contracts/public", tokenLinkLimiter);
+
 // normalize duplicate slashes in request paths
 app.use((req, res, next) => {
   req.url = req.url.replace(/\/\/{2,}/g, "/");
@@ -107,6 +127,9 @@ app.use(express.json({ limit: "2mb" }));
 
 // parse urlencoded request body
 app.use(express.urlencoded({ extended: true, limit: "2mb" }));
+
+// No MongoDB operators from clients (NoSQL injection) — see the middleware.
+app.use(stripOperators);
 
 // jwt authentication
 app.use(passport.initialize());
