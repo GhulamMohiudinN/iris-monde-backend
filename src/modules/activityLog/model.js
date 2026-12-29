@@ -33,6 +33,7 @@ const ACTIVITY_ACTIONS = {
 
     // Contracts
     CREATE_CONTRACT: 'create_contract',
+    UPDATE_CONTRACT: 'update_contract',
     SIGN_CONTRACT: 'sign_contract',
     CANCEL_CONTRACT: 'cancel_contract',
 };

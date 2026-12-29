@@ -15,6 +15,17 @@ const createContract = catchAsync(async (req, res) => {
   res.status(httpStatus.CREATED).json({ success: true, contract });
 });
 
+const updateContract = catchAsync(async (req, res) => {
+  const contract = await svc.updateContract({
+    workspaceId: workspaceId(req),
+    contractId: req.params.contractId,
+    payload: req.body,
+    actor: req.user,
+    file: req.file,
+  });
+  res.status(httpStatus.OK).json({ success: true, contract });
+});
+
 const getContractDocument = catchAsync(async (req, res) => {
   const links = await svc.getContractDocumentLinks({
     workspaceId: workspaceId(req),
@@ -75,6 +86,7 @@ const signContract = catchAsync(async (req, res) => {
 
 module.exports = {
   createContract,
+  updateContract,
   listContracts,
   getContract,
   deleteContract,

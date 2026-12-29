@@ -27,6 +27,7 @@ router
   .get("/:contractId",        ...guard, ctrl.getContract)
   .get("/:contractId/document", ...guard, ctrl.getContractDocument)
   .get("/:contractId/signed-copy", ...guard, ctrl.getSignedCopy)
+  .patch("/:contractId",      ...guard, upload.single("document"), ctrl.updateContract)
   .delete("/:contractId",     ...guard, ctrl.deleteContract)
 
   // Public — the signer never logs in, the link token is the authorization

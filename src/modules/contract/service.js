@@ -144,6 +144,96 @@ const createContract = async ({ workspaceId, payload, actor, file }) => {
   return { ...created, document: documentSummary(created) };
 };
 
+// ─── Edit before signature ───────────────────────────────────────────────────
+// Only while it waits for a signature. Every edit issues a new link and mails
+// it: the old link stops working, so nobody can sign a version that no longer
+// exists. Once signed, a contract never changes.
+const updateContract = async ({ workspaceId, contractId, payload = {}, actor, file }) => {
+  const current = await Contract.findOne({ _id: contractId, workspaceId }).lean();
+  if (!current) throw new ApiError(httpStatus.NOT_FOUND, "Contract not found");
+  if (current.status !== "pending") {
+    throw new ApiError(httpStatus.BAD_REQUEST, "A signed contract cannot be edited — it's the record of what was agreed to.");
+  }
+
+  const pick = (key) => (typeof payload[key] === "string" ? payload[key].trim() : undefined);
+  const next = {
+    title:          pick("title") ?? current.title,
+    content:        pick("content") ?? current.content,
+    recipientName:  pick("recipientName") ?? current.recipientName,
+    recipientEmail: (pick("recipientEmail") ?? current.recipientEmail).toLowerCase(),
+  };
+  if (!next.title || !next.recipientName || !next.recipientEmail) {
+    throw new ApiError(httpStatus.BAD_REQUEST, "title, recipientName and recipientEmail are required");
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.recipientEmail)) {
+    throw new ApiError(httpStatus.BAD_REQUEST, "Enter a valid recipient email");
+  }
+
+  const removeDocument = String(payload.removeDocument) === "true";
+  const keepsDocument = !!file || (!removeDocument && !!current.document?.url);
+  if (!next.content && !keepsDocument) {
+    throw new ApiError(httpStatus.BAD_REQUEST, "Add the contract terms, attach a document, or both");
+  }
+
+  const changed = [];
+  if (next.title !== current.title) changed.push("title");
+  if (next.content !== (current.content || "")) changed.push("terms");
+  if (next.recipientName !== current.recipientName || next.recipientEmail !== current.recipientEmail) changed.push("recipient");
+  if (file) changed.push("document");
+  else if (removeDocument && current.document?.url) changed.push("document removed");
+  if (!changed.length) throw new ApiError(httpStatus.BAD_REQUEST, "Nothing was changed");
+
+  const document = file
+    ? await uploadContractDocument(file)
+    : removeDocument ? { fileName: "", fileType: "", fileSize: 0, url: "", publicId: "", sha256: "" } : current.document;
+
+  const signToken = crypto.randomBytes(24).toString("hex");
+
+  // Conditional on the link the admin was looking at: if the recipient signed
+  // in the meantime, nothing is overwritten.
+  const contract = await Contract.findOneAndUpdate(
+    { _id: contractId, workspaceId, status: "pending", signToken: current.signToken },
+    { $set: { ...next, document, signToken } },
+    { new: true }
+  ).lean();
+  if (!contract) {
+    if (file && document?.url && !document.url.startsWith("data:")) {
+      destroyAsset(document.url, document.publicId).catch(() => {});
+    }
+    throw new ApiError(httpStatus.CONFLICT, "This contract was signed while you were editing it, so it can no longer be changed.");
+  }
+
+  const oldDoc = current.document;
+  if ((file || removeDocument) && oldDoc?.url && !oldDoc.url.startsWith("data:")) {
+    try {
+      await destroyAsset(oldDoc.url, oldDoc.publicId);
+    } catch (err) {
+      console.warn("[Contract] could not remove replaced document:", err.message);
+    }
+  }
+
+  await sendContractSignRequest({
+    to:            contract.recipientEmail,
+    recipientName: contract.recipientName,
+    title:         contract.title,
+    ownerName:     contract.ownerName,
+    signUrl:       `${config.Frontend_URL}/sign?token=${signToken}`,
+    updated:       true,
+  });
+
+  await logActivity({
+    workspaceId,
+    actor,
+    action: ACTIVITY_ACTIONS.UPDATE_CONTRACT,
+    entityType: "contract",
+    entityId: contract._id,
+    message: `${actor?.name || actor?.email || "Someone"} updated "${contract.title}" (${changed.join(", ")}) and re-sent it to ${contract.recipientName}`,
+    data: { title: contract.title, changed, recipientEmail: contract.recipientEmail },
+  });
+
+  return { ...contract, document: documentSummary(contract), signedCopy: undefined };
+};
+
 // ─── List / Get (workspace-scoped, authenticated) ────────────────────────────
 const listContracts = async ({ workspaceId }) => {
   const contracts = await Contract.find({ workspaceId }).sort({ createdAt: -1 }).lean();
@@ -323,12 +413,23 @@ const signContract = async ({ token, signatureDataUri, signerName, signerIp }) =
     console.warn("[Contract] Cloudinary not configured — storing signature as base64 (dev fallback)");
   }
 
-  contract.status     = "signed";
-  contract.signature  = signatureUrl;
-  contract.signerName = signerName.trim();
-  contract.signedAt   = new Date();
-  contract.signerIp   = signerIp || "";
-  await contract.save();
+  // Conditional on the same link and still pending: if the sender edited the
+  // contract while this person was signing, the old version is never signed.
+  const saved = await Contract.findOneAndUpdate(
+    { _id: contract._id, signToken: token, status: "pending" },
+    { $set: {
+      status:     "signed",
+      signature:  signatureUrl,
+      signerName: signerName.trim(),
+      signedAt:   new Date(),
+      signerIp:   signerIp || "",
+    } },
+    { new: true }
+  );
+  if (!saved) {
+    throw new ApiError(httpStatus.CONFLICT, "This contract was just updated or signed. Please open the latest link from your email.");
+  }
+  Object.assign(contract, saved.toObject());
 
   const contractsUrl = `${config.Frontend_URL}/contracts`;
   await sendContractSignedNotification({
@@ -367,6 +468,7 @@ const signContract = async ({ token, signatureDataUri, signerName, signerIp }) =
 
 module.exports = {
   createContract,
+  updateContract,
   listContracts,
   getContract,
   getContractDocumentLinks,

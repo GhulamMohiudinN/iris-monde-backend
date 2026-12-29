@@ -17,8 +17,9 @@ const contractSchema = new mongoose.Schema(
     content: { type: String, default: "", trim: true },
 
     // An uploaded PDF or Word file for the recipient to read before signing.
-    // sha256 is taken at upload and never changes, so the signed record states
-    // exactly which file was agreed to — there is no route that replaces it.
+    // sha256 is taken at upload, so the signed record states exactly which file
+    // was agreed to. It can be replaced only while the contract is pending, and
+    // each replacement issues a new sign link (see updateContract).
     document: {
       fileName: { type: String, default: "" },
       fileType: { type: String, default: "" },

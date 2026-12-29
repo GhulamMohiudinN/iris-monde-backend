@@ -133,13 +133,17 @@ const sendAddMemberInvitation = async ({
   });
 };
 
-const sendContractSignRequest = async ({ to, recipientName, title, ownerName, signUrl }) => {
-  const subject = `${ownerName || "Iris Monde"} sent you a contract to sign — ${title}`;
+const sendContractSignRequest = async ({ to, recipientName, title, ownerName, signUrl, updated = false }) => {
+  const subject = updated
+    ? `Updated contract to sign — ${title}`
+    : `${ownerName || "Iris Monde"} sent you a contract to sign — ${title}`;
   const html = renderActionEmail({
-    title: "You have a contract to sign",
+    title: updated ? "Your contract has been updated" : "You have a contract to sign",
     // Every name here is typed by a user, so it is escaped: otherwise a
     // contract title could carry a fake link into the recipient's inbox.
-    bodyText: `Hi ${escapeHtml(recipientName || "there")}, ${escapeHtml(ownerName || "the sender")} has sent you "${escapeHtml(title)}" to review and sign. Click below to open it — no account or download required.`,
+    bodyText: updated
+      ? `Hi ${escapeHtml(recipientName || "there")}, ${escapeHtml(ownerName || "the sender")} has updated "${escapeHtml(title)}" before signature. Please review and sign this new version — the link in any earlier email no longer works.`
+      : `Hi ${escapeHtml(recipientName || "there")}, ${escapeHtml(ownerName || "the sender")} has sent you "${escapeHtml(title)}" to review and sign. Click below to open it — no account or download required.`,
     buttonLabel: "Review & Sign",
     buttonUrl: signUrl,
     footerNote: "This link is unique to you. If you weren't expecting this, you can safely ignore this email.",
