@@ -30,6 +30,48 @@ const renderActionEmail = ({ title, bodyText, buttonLabel, buttonUrl, footerNote
     .replace(/{{year}}/g, new Date().getFullYear());
 };
 
+// The same branded template without the button: for messages that carry a
+// code or a notice rather than a link.
+const renderNoticeEmail = ({ title, bodyText, centerHtml = "", footerNote }) => {
+  const templatePath = path.join(__dirname, "../email_template/actionEmail.html");
+  const html = fs.readFileSync(templatePath, "utf8")
+    .replace(/<div style="text-align:center; margin:28px 0;">[\s\S]*?\{\{buttonUrl\}\}<\/p>/, "{{centerHtml}}");
+  return html
+    .replace(/{{logoUrl}}/g, logoUrl)
+    .replace(/{{title}}/g, () => title)
+    .replace(/{{bodyText}}/g, () => bodyText)
+    .replace(/{{centerHtml}}/g, () => centerHtml)
+    .replace(/{{footerNote}}/g, () => footerNote)
+    .replace(/{{year}}/g, new Date().getFullYear());
+};
+
+/** The 6-digit code for two-step sign-in. */
+const sendSignInCode = async (to, code, name) => {
+  const subject = `${code} is your Iris Monde sign-in code`;
+  const html = renderNoticeEmail({
+    title: "Your sign-in code",
+    bodyText: `Hi ${escapeHtml(name || "there")}, use this code to finish signing in to Iris Monde Workspace. It works once and expires in 10 minutes.`,
+    centerHtml: `<div style="text-align:center; margin:28px 0;"><span style="display:inline-block; font-family:'Courier New',monospace; font-size:32px; font-weight:800; letter-spacing:8px; color:#111827; background:#f1f5f9; border-radius:10px; padding:14px 24px;">${escapeHtml(code)}</span></div>`,
+    footerNote: "If you did not try to sign in, someone may know your password. Change it from Settings, and do not share this code with anyone.",
+  });
+  await transport.sendMail({ from: config.email.from, to, subject, html });
+};
+
+/** Tells the account holder two-step sign-in was turned on or off. */
+const sendTwoFactorChanged = async (to, enabled, name) => {
+  const subject = enabled
+    ? "Two-step sign-in is on — Iris Monde"
+    : "Two-step sign-in was turned off — Iris Monde";
+  const html = renderNoticeEmail({
+    title: enabled ? "Two-step sign-in is on" : "Two-step sign-in was turned off",
+    bodyText: enabled
+      ? `Hi ${escapeHtml(name || "there")}, from now on, signing in to Iris Monde Workspace also needs a 6-digit code that we email to this address.`
+      : `Hi ${escapeHtml(name || "there")}, signing in to Iris Monde Workspace now needs only your password again.`,
+    footerNote: "If you did not make this change, change your password from Settings straight away and contact your administrator.",
+  });
+  await transport.sendMail({ from: config.email.from, to, subject, html });
+};
+
 const sendResetPasswordEmail = async (to, token) => {
   const subject = 'Reset your password — Iris Monde';
   const resetPasswordUrl = `${config.Frontend_URL}/reset-password?token=${token}`;
@@ -168,6 +210,8 @@ module.exports = {
   transport,
   sendEmail,
   sendResetPasswordEmail,
+  sendSignInCode,
+  sendTwoFactorChanged,
   sendVerificationEmail,
   sendDonorVerificationEmail,
   sendDonorInvitation,

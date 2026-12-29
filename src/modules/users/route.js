@@ -10,6 +10,7 @@ router
     .post('/verify-email/:token', userController.verifyEmail)
     .post('/accept-invitation', userController.acceptInvitation)
     .post('/signin', userController.signIn)
+    .post('/signin/verify-code', userController.verifySignInCode)
     .post('/refresh-token', userController.refreshToken)
     .post('/forgot-password', userController.forgotPassword)
     .post('/reset-password/:token', userController.resetPassword)
@@ -20,6 +21,7 @@ router
     .get('/profile', auth(), userController.getMyProfile)
     .patch('/update-user', auth(), userController.updateUser)
     .post('/change-password', auth(), userController.changePassword)
+    .post('/two-factor', auth(), userController.setTwoFactor)
     .delete('/delete-user/:userId', auth(), isSuperAdmin(), userController.deleteUser)
 
 module.exports = router;

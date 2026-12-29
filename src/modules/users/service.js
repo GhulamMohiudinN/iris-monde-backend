@@ -181,6 +181,7 @@ const buildAuthResponse = async (user) => {
             role: user.role,
             workspaceId: user.workspaceId,
             invitationStatus: user.invitationStatus,
+            twoFactorEnabled: !!user.twoFactorEnabled,
         },
         token: jwtToken,
         refreshToken,

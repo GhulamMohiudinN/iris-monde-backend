@@ -104,6 +104,14 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+
+    // ── Two-step sign-in (optional, per person; see users/twoFactor.js) ─────
+    // Only hashes are stored, and they never leave the server.
+    twoFactorEnabled: { type: Boolean, default: false },
+    twoFactorChallenge: { type: String, default: null, select: false, index: true },
+    twoFactorCode: { type: String, default: null, select: false },
+    twoFactorExpires: { type: Date, default: null, select: false },
+    twoFactorAttempts: { type: Number, default: 0, select: false },
   },
   { timestamps: true }
 );

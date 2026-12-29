@@ -3,6 +3,7 @@ const ApiError = require("../../utils/ApiError");
 const catchAsync = require("../../utils/catchAsync");
 const userService = require("./service");
 const userValidation = require("./valadition");
+const twoFactor = require("./twoFactor");
 const config = require("../../config/config");
 const {
   workspaceService,
@@ -67,6 +68,17 @@ const signIn = catchAsync(async (req, res) => {
     });
   }
 
+  // Two-step sign-in: the right password only earns a code by email; the
+  // session comes from verifySignInCode once that code is entered.
+  if (user.twoFactorEnabled) {
+    const { challenge, sentTo, expiresInMinutes } = await twoFactor.startChallenge(user);
+    return res.send({ success: true, twoFactorRequired: true, challenge, sentTo, expiresInMinutes });
+  }
+
+  return sendSession(res, user);
+});
+
+const sendSession = async (res, user) => {
   const authData = await userService.buildAuthResponse(user);
   const workspace = user.workspaceId
     ? await workspaceService.getWorkspaceById(user.workspaceId)
@@ -76,6 +88,35 @@ const signIn = catchAsync(async (req, res) => {
     success: true,
     ...authData,
     workspace,
+  });
+};
+
+const verifySignInCode = catchAsync(async (req, res) => {
+  const user = await twoFactor.verifyChallenge(req.body?.challenge, req.body?.code);
+  return sendSession(res, user);
+});
+
+const setTwoFactor = catchAsync(async (req, res) => {
+  const enabled = req.body?.enabled;
+  const before = !!req.user.twoFactorEnabled;
+  const user = await twoFactor.setEnabled(req.user._id, { enabled, password: req.body?.password });
+
+  if (before !== enabled) {
+    await logActivity({
+      workspaceId: req.user.workspaceId,
+      actor: req.user,
+      action: ACTIVITY_ACTIONS.UPDATE_MEMBER,
+      entityType: "user",
+      entityId: req.user._id,
+      message: `${req.user.name || req.user.email} turned ${enabled ? "on" : "off"} two-step sign-in`,
+      data: { userId: req.user._id, twoFactorEnabled: enabled },
+    });
+  }
+
+  return res.send({
+    success: true,
+    twoFactorEnabled: !!user.twoFactorEnabled,
+    message: enabled ? "Two-step sign-in is on." : "Two-step sign-in is off.",
   });
 });
 
@@ -253,6 +294,7 @@ const getMyProfile = catchAsync(async (req, res) => {
       workspaceName: req.workspace?.companyName || "",
       lastLoggedIn: user.lastLoggedIn,
       createdAt: user.createdAt,
+      twoFactorEnabled: !!user.twoFactorEnabled,
     },
   });
 });
@@ -448,6 +490,8 @@ const acceptInvitation = catchAsync(async (req, res) => {
 module.exports = {
   signUp,
   signIn,
+  verifySignInCode,
+  setTwoFactor,
   forgotPassword,
   resetPassword,
   verifyEmail,
